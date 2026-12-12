@@ -111,10 +111,19 @@ export function projectLabels(projects: ProjectInfo[]): Map<string, string> {
   return labels;
 }
 
+// The group for threads stored in ChatGPT that didn't run in a folder (NO_FOLDER in chatgpt.rs).
+export const CHATGPT_GROUP = "ChatGPT";
+
+// A project that is a folder on disk, not a group such as ChatGPT's or an unknown folder.
+export function isFolderPath(path: string): boolean {
+  return path.startsWith("/");
+}
+
 // A tool's name as people say it. Unknown tools still get a readable label.
 export function formatToolName(tool: string): string {
   if (tool === "claude") return "Claude";
   if (tool === "codex") return "Codex";
+  if (tool === "opencode") return "OpenCode";
   return tool.charAt(0).toUpperCase() + tool.slice(1);
 }
 

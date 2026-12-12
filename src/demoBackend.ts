@@ -22,6 +22,15 @@ const detail = (path: unknown) => details[String(path)];
 const live = allSessions.filter((session) => session.session_id !== data.saved_only);
 const saved = new Set([data.saved_only]);
 
+// Whole words around the match, with an ellipsis where it was cut.
+function wordSnippet(text: string, at: number): string {
+  let start = Math.max(0, at - 60);
+  if (start > 0 && !/\s/.test(text[start - 1])) start = Math.min(at, text.indexOf(" ", start) + 1 || at);
+  let end = Math.min(text.length, start + 200);
+  if (end < text.length) end = Math.max(at + 1, text.lastIndexOf(" ", end));
+  return `${start > 0 ? "…" : ""}${text.slice(start, end).trim()}${end < text.length ? "…" : ""}`;
+}
+
 function search(query: string, tool: string | null): GlobalSearchResult[] {
   const needle = query.toLowerCase();
   const results: GlobalSearchResult[] = [];
@@ -30,9 +39,11 @@ function search(query: string, tool: string | null): GlobalSearchResult[] {
     const name = session.custom_title ?? session.ai_title ?? session.first_prompt ?? "";
     const base = { session_id: session.session_id, tool: session.tool, project_name: session.project_name, project_path: session.project_path, session_name: name, jsonl_path: session.jsonl_path };
     for (const message of detail(session.jsonl_path).messages as ConversationMessage[]) {
-      const at = message.text.toLowerCase().indexOf(needle);
+      // Prose only, as the app searches: an assistant turn's text blocks, not its tool lines.
+      const prose = message.blocks?.length ? message.blocks.filter((block) => block.kind === "text").map((block) => ("text" in block ? block.text : "")).join("\n\n") : message.text;
+      const at = prose.toLowerCase().indexOf(needle);
       if (at < 0) continue;
-      results.push({ ...base, matched_text: message.text.slice(Math.max(0, at - 50), at + 110), match_source: "message", timestamp: message.timestamp });
+      results.push({ ...base, matched_text: wordSnippet(prose, at), match_source: "message", timestamp: message.timestamp });
     }
   }
   return results;
@@ -43,6 +54,9 @@ function answer(command: string, args: Arguments): unknown {
     case "scan_projects": return live;
     case "get_projects": return data.projects;
     case "get_read_problems": return [];
+    // The demo has no ChatGPT sign-in, so nothing is fetched whatever the switch says.
+    case "get_chatgpt_status": return { enabled: true, saved: 0, known: 0 };
+    case "set_chatgpt_fetching": return null;
     case "get_archived_sessions": return allSessions.filter((session) => saved.has(session.session_id));
     case "existing_folders": return args.paths;
     case "get_session_messages": return detail(args.jsonlPath).messages;
@@ -62,7 +76,7 @@ function answer(command: string, args: Arguments): unknown {
     case "unarchive_session": saved.delete(String(args.sessionId)); return null;
     case "get_archived_session_path":
       return saved.has(String(args.sessionId)) ? allSessions.find((session) => session.session_id === args.sessionId)?.jsonl_path ?? null : null;
-    case "get_archive_info": return { path: "/Users/alex/Library/Application Support/Evertusk/archive", session_count: saved.size, total_bytes: saved.size * 48000, is_custom: false };
+    case "get_archive_info": return { path: "/Users/alex/Library/Application Support/Evertusk/archive", session_count: saved.size, chatgpt_count: 0, total_bytes: saved.size * 48000, is_custom: false };
     case "open_external_url":
       // The made-up artifact in the sessions isn't a real page.
       if (String(args.url).includes("/artifact/")) throw NOT_IN_DEMO;

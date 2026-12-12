@@ -1431,7 +1431,7 @@
     width: 100%;
     background: var(--code-bg);
     color: var(--code-text);
-    border-radius: 10px;
+    border-radius: 8px;
     padding: 10px 14px;
     font-family: "SF Mono", "Fira Code", monospace;
     font-size: 12px;
@@ -2219,7 +2219,7 @@
     font-size: 12px;
     color: var(--danger);
     padding: 1px 6px;
-    border-radius: 3px;
+    border-radius: 4px;
     font-weight: 600;
   }
 
@@ -2229,7 +2229,7 @@
     color: var(--text-muted);
     background: var(--bg-hover);
     padding: 1px 6px;
-    border-radius: 3px;
+    border-radius: 4px;
   }
 
   .tool-section-label {
@@ -2371,7 +2371,7 @@
 
   .tool-result-content::-webkit-scrollbar-thumb {
     background: var(--border);
-    border-radius: 3px;
+    border-radius: 4px;
   }
 
   .tool-name {
@@ -2382,7 +2382,7 @@
     font-size: 12px;
     background: var(--bg-hover);
     padding: 1px 6px;
-    border-radius: 3px;
+    border-radius: 4px;
   }
 
   .tool-summary {

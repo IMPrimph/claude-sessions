@@ -17,9 +17,10 @@
 
     <h2 id="welcome-title">Everything your agents did, in one place</h2>
     <p class="lead">
-      Evertusk reads the history Claude Code and Codex keep on this Mac. Find any past
-      session, see what it changed and what failed, and keep copies of Claude Code
-      sessions past its cleanup. <strong>Nothing leaves your Mac.</strong>
+      Evertusk reads the history Claude Code, Codex and OpenCode keep on this Mac, and
+      fetches the threads the ChatGPT app keeps in ChatGPT. Find any past session, see what
+      it changed and what failed, and keep copies of Claude Code sessions past its cleanup.
+      <strong>Nothing is uploaded.</strong>
     </p>
 
     <div class="points">
@@ -38,15 +39,16 @@
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
         </span>
         <div class="point-text">
-          <strong>Stays on your machine.</strong> Saved sessions are copied to a
-          local folder you control. Nothing is uploaded: no cloud, no account.
+          <strong>Stays on your machine.</strong> Copies live in a local folder you
+          control: no cloud, no account. ChatGPT threads are fetched with the ChatGPT app's
+          own sign-in, and Settings turns that off.
         </div>
       </div>
     </div>
 
     <!-- svelte-ignore a11y_autofocus -->
     <button class="cta" onclick={closeDialog} autofocus>Got it, let me browse</button>
-    <p class="footnote">You can change where saved sessions live in Settings. Evertusk is not affiliated with Anthropic or OpenAI.</p>
+    <p class="footnote">You can change where saved sessions live in Settings. Evertusk is not affiliated with Anthropic, OpenAI or OpenCode.</p>
   </div>
 </dialog>
 
@@ -71,7 +73,7 @@
     width: 52px;
     height: 52px;
     margin: 0 auto 16px;
-    border-radius: 14px;
+    border-radius: 12px;
     display: flex;
     align-items: center;
     justify-content: center;
@@ -112,7 +114,7 @@
     padding: 11px 13px;
     background: var(--bg-app);
     border: 1px solid var(--border);
-    border-radius: 9px;
+    border-radius: 8px;
   }
 
   .point-icon {
@@ -152,7 +154,7 @@
     color: var(--on-accent);
     background: var(--accent);
     border: none;
-    border-radius: 9px;
+    border-radius: 8px;
     cursor: pointer;
     transition: background 0.15s;
   }

@@ -293,8 +293,9 @@
       openAgent(found);
       return;
     }
-    // A Codex helper's transcript lives elsewhere, so if it isn't listed there's nothing to open.
-    if (session?.tool === "codex") return;
+    // Only Claude Code keeps a helper's transcript beside its parent's; any other tool's helper
+    // is in the listed agents or nowhere.
+    if (session?.tool !== "claude") return;
     // Fallback: derive the path from the parent session's jsonl_path. Layout is
     // <project_dir>/<session_id>.jsonl + <project_dir>/<session_id>/subagents/agent-<id>.jsonl.
     if (!session) return;
@@ -367,6 +368,12 @@
   });
 
   let totalTokens = $derived(stats ? stats.input_tokens + stats.output_tokens : 0);
+  // ChatGPT shares no token counts, so zeros would claim something it never said.
+  let tokensRecorded = $derived(!session?.chatgpt_url);
+  // Claude Code's records count API requests and estimate cost; the others count turns, and
+  // OpenCode records its cost exactly.
+  let requestsLabel = $derived(session?.tool === "claude" ? "API requests" : "Turns");
+  let costWord = $derived(session?.tool === "claude" ? "est. cost" : "cost");
   let costLabel = $derived(stats?.cost_usd != null ? `${stats.cost_is_partial ? "at least " : ""}$${stats.cost_usd.toFixed(2)}` : "");
   let activeLabel = $derived(stats && stats.active_ms > 0 ? `${stats.active_is_partial ? "at least " : ""}${formatDuration(stats.active_ms)}` : "");
 
@@ -374,18 +381,26 @@
   let resumeCommand = $derived.by(() => {
     if (!session) return "";
     const folder = `'${session.project_path.replaceAll("'", `'\\''`)}'`;
-    const resume = session.tool === "codex" ? "codex resume" : "claude --resume";
+    const resume = session.tool === "codex" ? "codex resume" : session.tool === "opencode" ? "opencode --session" : "claude --resume";
     return `cd ${folder} && ${resume} ${session.session_id}`;
   });
+  // A thread saved from ChatGPT can't be resumed from a folder; it's continued in ChatGPT.
   let sessionDetails = $derived(
-    session
-      ? [
-          { label: "Folder", value: session.project_path },
-          { label: "Session ID", value: session.session_id },
-          { label: "Resume command", value: resumeCommand },
-          { label: "Transcript file", value: session.jsonl_path },
-        ]
-      : []
+    !session
+      ? []
+      : session.chatgpt_url
+        ? [
+            { label: "Folder", value: session.project_path },
+            { label: "Thread ID", value: session.session_id },
+            { label: "In ChatGPT", value: session.chatgpt_url },
+            { label: "Saved copy", value: session.jsonl_path },
+          ]
+        : [
+            { label: "Folder", value: session.project_path },
+            { label: "Session ID", value: session.session_id },
+            { label: "Resume command", value: resumeCommand },
+            { label: "Transcript file", value: session.jsonl_path },
+          ]
   );
   let showDetails = $state(false);
   let copiedDetail = $state("");
@@ -762,13 +777,13 @@
       {#if readingHistory}
         <h2>Reading your session history</h2>
         <div class="progress empty-progress" role="progressbar" aria-label="Reading sessions"></div>
-        <p>Evertusk is going through every Claude Code and Codex session on this Mac. The first load takes the longest.</p>
+        <p>Evertusk is going through every Claude Code, Codex and OpenCode session on this Mac. The first load takes the longest.</p>
       {:else if loadError}
         <h2>Couldn't read your session history</h2>
         <p>{loadError}</p>
       {:else if !hasSessions}
         <h2>No sessions yet</h2>
-        <p>Evertusk reads the history Claude Code and Codex keep on this Mac. Run either one, and its sessions appear here.</p>
+        <p>Evertusk reads the history Claude Code, Codex and OpenCode keep on this Mac. Run any of them, or sign in to the ChatGPT app, and sessions appear here.</p>
       {:else}
         <h2>Pick a session</h2>
         <p>Choose one from the list, or press <kbd>⌘K</kbd> to search everything you and your agents have written.</p>
@@ -814,8 +829,8 @@
             <span>Forked, parent gone</span>
           {/if}
         {/if}
-        {#if session.git_branch}<span>{session.git_branch}</span>{/if}
-        {#if stats && stats.models.length > 0}<span>{stats.models.map(formatModel).join(", ")}</span>{/if}
+        {#if session.git_branch}<span class="yields" title={session.git_branch}>{session.git_branch}</span>{/if}
+        {#if stats && stats.models.length > 0}<span class="yields" title={stats.models.map(formatModel).join(", ")}>{stats.models.map(formatModel).join(", ")}</span>{/if}
         {#if session.archived_in_tool}<span>Archived in {toolName}</span>{/if}
       </div>
       {/if}
@@ -826,8 +841,8 @@
           <div><b>{stats.user_prompt_count}</b> prompt{stats.user_prompt_count === 1 ? "" : "s"}</div>
           <div><b>{fileChangesLoaded ? editedFileCount : "…"}</b> file{editedFileCount === 1 && fileChangesLoaded ? "" : "s"} changed</div>
           {#if costLabel}
-            <div title="Claude Code's own estimate, added up across restarts"><b>{costLabel}</b> est. cost</div>
-          {:else}
+            <div title={session?.tool === "claude" ? "Claude Code's own estimate, added up across restarts" : `As ${toolName} recorded it`}><b>{costLabel}</b> {costWord}</div>
+          {:else if tokensRecorded}
             <div title="{toolName} doesn't record a cost in its session files"><b>{formatTokenCompact(totalTokens)}</b> tokens</div>
           {/if}
           {#if activeLabel}
@@ -1033,16 +1048,20 @@
       <div class="stats-tab">
         {#if stats}
           <div class="stats-grid">
-            <div class="stat-cell"><div class="stat-label">Input</div><div class="stat-value">{formatTokenCompact(stats.input_tokens)}</div></div>
-            <div class="stat-cell"><div class="stat-label">Output</div><div class="stat-value">{formatTokenCompact(stats.output_tokens)}</div></div>
-            <div class="stat-cell"><div class="stat-label">Cache read</div><div class="stat-value">{formatTokenCompact(stats.cache_read_tokens)}</div></div>
+            {#if tokensRecorded}
+              <div class="stat-cell"><div class="stat-label">Input</div><div class="stat-value">{formatTokenCompact(stats.input_tokens)}</div></div>
+              <div class="stat-cell"><div class="stat-label">Output</div><div class="stat-value">{formatTokenCompact(stats.output_tokens)}</div></div>
+              <div class="stat-cell"><div class="stat-label">Cache read</div><div class="stat-value">{formatTokenCompact(stats.cache_read_tokens)}</div></div>
+            {:else}
+              <div class="stat-cell"><div class="stat-label">Tokens</div><div class="stat-value">Not recorded by ChatGPT</div></div>
+            {/if}
             {#if stats.cache_creation_tokens > 0}
               <div class="stat-cell"><div class="stat-label">Cache write</div><div class="stat-value">{formatTokenCompact(stats.cache_creation_tokens)}</div></div>
             {/if}
-            <div class="stat-cell"><div class="stat-label">API requests</div><div class="stat-value">{stats.assistant_count}</div></div>
+            <div class="stat-cell"><div class="stat-label">{requestsLabel}</div><div class="stat-value">{stats.assistant_count}</div></div>
             <div class="stat-cell"><div class="stat-label">Thinking sections</div><div class="stat-value">{stats.thinking_block_count}</div></div>
             <div class="stat-cell"><div class="stat-label">Active time</div><div class="stat-value">{activeLabel || "Not recorded"}</div></div>
-            <div class="stat-cell"><div class="stat-label">Est. cost</div><div class="stat-value">{costLabel || `Not recorded by ${toolName}`}</div></div>
+            <div class="stat-cell"><div class="stat-label">{costWord.charAt(0).toUpperCase() + costWord.slice(1)}</div><div class="stat-value">{costLabel || `Not recorded by ${toolName}`}</div></div>
             {#if stats.lines_added != null}
               <div class="stat-cell"><div class="stat-label">Lines changed</div><div class="stat-value">+{stats.lines_added} −{stats.lines_removed ?? 0}</div></div>
             {/if}
@@ -1055,9 +1074,9 @@
             {/if}
           </div>
           <p class="scope-note">
-            Tokens, API requests and tools count the main conversation only{stats.agent_input_tokens > 0 || stats.agent_output_tokens > 0 ? "; agents' tokens are listed on their own" : ""}. Changes also includes what agents and shell commands wrote.
+            Tokens, {requestsLabel.toLowerCase()} and tools count the main conversation only{stats.agent_input_tokens > 0 || stats.agent_output_tokens > 0 ? "; agents' tokens are listed on their own" : ""}. Changes also includes what agents and shell commands wrote.
             {#if stats.inherited_prompts > 0}This is a fork, so everything here excludes what it inherited from its parent.{/if}
-            {#if costLabel}Cost is Claude Code's own estimate.{/if}
+            {#if costLabel}Cost is {session?.tool === "claude" ? "Claude Code's own estimate" : `as ${toolName} recorded it`}.{/if}
             {#if stats.cost_is_partial || stats.active_is_partial}The session's record is incomplete, so “at least” marks a lower bound.{/if}
           </p>
           {#if stats.tool_counts.length > 0}
@@ -1283,13 +1302,25 @@
     color: var(--text-muted);
   }
 
-  .session-info { height: 18px; }
+  /* One line, always: facts that don't fit shrink to an ellipsis (full text in their tooltip)
+     instead of wrapping onto a hidden second line. */
+  .session-info {
+    height: 18px;
+    flex-wrap: nowrap;
+  }
 
   .session-info span {
+    min-width: 0;
     max-width: 260px;
+    flex-shrink: 0;
     overflow: hidden;
     text-overflow: ellipsis;
   }
+
+  /* The folder and dates stay whole; the branch and model give way first. */
+  .session-info span.yields { flex-shrink: 1; }
+
+  .session-info .tool-line { flex-shrink: 0; }
 
   .tool-line {
     display: inline-flex;

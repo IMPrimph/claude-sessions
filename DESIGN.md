@@ -108,6 +108,10 @@ typography:
     fontFamily: "-apple-system, BlinkMacSystemFont, SF Pro Text, Helvetica Neue, sans-serif"
     fontSize: "12px"
     fontWeight: 600
+  empty-heading:
+    fontFamily: "-apple-system, BlinkMacSystemFont, SF Pro Text, Helvetica Neue, sans-serif"
+    fontSize: "15px"
+    fontWeight: 600
   mono:
     fontFamily: "SF Mono, Fira Code, monospace"
     fontSize: "12px"
@@ -120,6 +124,8 @@ rounded:
   field: "6px"
   block: "8px"
   dialog: "12px"
+  bubble: "14px"
+  pill: "999px"
   round: "50%"
 spacing:
   hairline: "1px"
@@ -327,12 +333,13 @@ Quiet outlined controls, with no filled button in the working panes.
 
 ### Navigation
 - **Rail rows:** 13px soft ink, 6px 8px, 5px radius. Hover uses hover graphite; active uses selected graphite with bright ink. Each ends in a right-aligned tabular count, and a missing project dims to muted ink.
-- **Tool filter:** a three-part segmented control on raised graphite, with a selected graphite thumb.
+- **Tool filter:** a segmented control on raised graphite, with a selected graphite thumb: one row for up to three choices, and even rows of two once a fourth tool appears.
+- **Groups that aren't folders:** threads stored in ChatGPT that didn't run in a folder, and saved sessions whose folder is unknown, sit after the real projects under a "Not in a folder" label in section-label style, so they don't read as folders you have.
 - **Title bar toggles:** 30px icon buttons with a tooltip naming the shortcut. Hidden panels dim the icon.
 - **Tabs:** 13px muted text with 14px gaps; the active tab uses bright ink at 500 with a 2px amber underline that sits on the header's hairline.
 
 ### Board Row
-The signature component. A time, a tool name and a body sit on fixed columns, with a hairline beneath. Hover and selection change the fill; selection also turns the time lit amber. Running rows replace the time with an amber lamp (6px, opacity pulsing on a 1.6s cycle) and lit amber text. Changed values turn over with a 320ms flap on `cubic-bezier(0.16, 1, 0.3, 1)`. Both animations stop under reduced motion. The saved flag is the only other amber on a row.
+The signature component. A time, a tool name and a body sit on fixed columns, with a hairline beneath. Hover and selection change the fill; selection also turns the time lit amber. Running rows replace the time with an amber lamp (6px, opacity pulsing on a 1.6s cycle) and lit amber text. Changed values turn over with a 320ms flap on `cubic-bezier(0.16, 1, 0.3, 1)`. Both animations stop under reduced motion. The saved flag is the only other amber on a row; the other flags (Archived, Forked, ChatGPT for threads stored there) are muted ink in the meta line. Tool marks carry their tool's colour (`--tool-claude`, `--tool-codex`, `--tool-opencode`); a tool without a mark gets a neutral letter badge.
 
 ### Summary Strip
 Session totals in the header, each a 600-weight tabular number in bright ink followed by a muted label, all at 12px on one line. Failure facts turn red, come first and link to the failure or to Stats.

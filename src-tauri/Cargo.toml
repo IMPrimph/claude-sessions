@@ -1,6 +1,6 @@
 [package]
 name = "claude-sessions"
-version = "1.3.0"
+version = "1.4.0"
 edition = "2021"
 
 [lib]
@@ -22,6 +22,10 @@ chrono = { version = "0.4", default-features = false, features = ["clock"] }
 dirs = "6"
 zstd = "0.13"
 base64 = "0.22"
+# Fetching Codex threads stored in ChatGPT. The updater already builds both with these
+# features, so they add no crates.
+reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider"] }
+rustls = { version = "0.23", default-features = false, features = ["ring"] }
 
 # The dev build parses gigabytes of logs at startup. Unoptimized that takes about 30s, so
 # optimize it while keeping it debuggable.

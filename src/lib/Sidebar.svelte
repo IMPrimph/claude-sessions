@@ -3,7 +3,7 @@
   import { tick } from "svelte";
   import BrandMark from "./BrandMark.svelte";
   import ToolIcon from "./ToolIcon.svelte";
-  import { formatToolName, projectLabels } from "./format";
+  import { CHATGPT_GROUP, formatToolName, isFolderPath, projectLabels } from "./format";
   import { dialogIsOpen } from "./dialog";
 
   export type Scope = { kind: "all" } | { kind: "saved" } | { kind: "project"; path: string };
@@ -16,6 +16,7 @@
     projectCounts,
     loading,
     savedCount,
+    savedDetail = "",
     searchQuery = $bindable(),
     onScope,
     onToolFilter,
@@ -33,6 +34,8 @@
     projectCounts: Map<string, number>;
     loading: boolean;
     savedCount: number;
+    // What the count adds up, since saved sessions and bookmarks share it.
+    savedDetail?: string;
     searchQuery: string;
     onScope: (scope: Scope) => void;
     onToolFilter: (tool: string) => void;
@@ -45,9 +48,18 @@
 
   let searchInput: HTMLInputElement | undefined = $state();
 
-  let visibleProjects = $derived(
-    toolFilter === "all" ? projects : projects.filter((project) => project.tools.includes(toolFilter))
-  );
+  // Groups that aren't folders (ChatGPT's, saved sessions whose folder is unknown) come after the
+  // real projects, under their own label, so they don't read as folders you have.
+  let visibleProjects = $derived.by(() => {
+    const shown = toolFilter === "all" ? projects : projects.filter((project) => project.tools.includes(toolFilter));
+    return [...shown.filter((project) => isFolderPath(project.project_path)), ...shown.filter((project) => !isFolderPath(project.project_path))];
+  });
+  let firstGroupIndex = $derived(visibleProjects.findIndex((project) => !isFolderPath(project.project_path)));
+
+  function projectTitle(project: ProjectInfo): string {
+    if (project.project_path === CHATGPT_GROUP) return "Threads stored in ChatGPT that didn't run in a folder";
+    return project.folder_exists ? project.project_path : `${project.project_path} (folder no longer on disk)`;
+  }
 
   let labels = $derived(projectLabels(projects));
   let activeProject = $derived(scope.kind === "project" ? scope.path : null);
@@ -117,7 +129,7 @@
   </div>
 
   {#if tools.length > 1}
-    <div class="tool-filter" role="group" aria-label="Filter by tool">
+    <div class="tool-filter" class:tool-filter-grid={tools.length > 2} role="group" aria-label="Filter by tool">
       <button class:active={toolFilter === "all"} aria-pressed={toolFilter === "all"} onclick={() => onToolFilter("all")}>All</button>
       {#each tools as tool (tool)}
         <button class:active={toolFilter === tool} aria-pressed={toolFilter === tool} onclick={() => onToolFilter(tool)}><ToolIcon {tool} size={13} />{formatToolName(tool)}</button>
@@ -134,7 +146,7 @@
     </button>
     <button class="row" class:active={scope.kind === "saved" && !searchQuery} aria-current={scope.kind === "saved" && !searchQuery} onclick={() => onScope({ kind: "saved" })}>
       <span class="name">Saved</span>
-      {#if savedCount > 0}<span class="count">{savedCount}</span>{/if}
+      {#if savedCount > 0}<span class="count" title={savedDetail}>{savedCount}</span>{/if}
     </button>
   </div>
 
@@ -147,13 +159,14 @@
     {/if}
     {#each visibleProjects as project, index (index)}
       {@const isActive = scope.kind === "project" && scope.path === project.project_path && !searchQuery}
+      {#if index === firstGroupIndex}<h3 class="group-label">Not in a folder</h3>{/if}
       <button
         class="row"
         class:active={isActive}
         class:missing={!project.folder_exists}
         aria-current={isActive}
         tabindex={project.project_path === projectTabStop ? 0 : -1}
-        title={project.folder_exists ? project.project_path : `${project.project_path} (folder no longer on disk)`}
+        title={projectTitle(project)}
         onclick={() => onScope({ kind: "project", path: project.project_path })}
       >
         <span class="name">{labels.get(project.project_path)}</span>
@@ -269,6 +282,12 @@
 
   .tool-filter-reserved { height: 28px; }
 
+  /* Four or more choices don't fit one row: even rows of two beat a lone wrapped button. */
+  .tool-filter-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+  }
+
   .tool-filter button {
     display: flex;
     align-items: center;
@@ -351,6 +370,13 @@
     flex: 1;
     min-height: 0;
     overflow-y: auto;
+  }
+
+  .group-label {
+    margin: 14px 8px 5px;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--text-muted);
   }
 
   .empty {

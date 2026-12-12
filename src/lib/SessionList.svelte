@@ -3,7 +3,7 @@
   import type { Bookmark, GlobalSearchResult, SessionInfo } from "./types";
   import { preferences } from "./preferences.svelte";
   import ToolIcon from "./ToolIcon.svelte";
-  import { formatRowTime, formatToolName, sessionTitle, timeMs } from "./format";
+  import { CHATGPT_GROUP, formatRowTime, formatToolName, sessionTitle, timeMs } from "./format";
   import { dialogIsOpen } from "./dialog";
 
   let {
@@ -22,6 +22,7 @@
     bookmarks,
     toolFilter,
     problems,
+    notice = "",
     onClearToolFilter,
     onSelect,
     onOpenResult,
@@ -48,6 +49,8 @@
     toolFilter: string;
     // Session folders that exist but can't be read.
     problems: string[];
+    // Work under way that the list will pick up, such as fetching threads stored in ChatGPT.
+    notice?: string;
     onClearToolFilter: () => void;
     onSelect: (session: SessionInfo) => void;
     onOpenResult: (result: GlobalSearchResult) => void;
@@ -214,6 +217,7 @@
   {#each problems as problem, index (index)}
     <p class="problem" role="alert">{problem}</p>
   {/each}
+  {#if notice}<p class="reading" role="status">{notice}</p>{/if}
   {#if isSearching}
     <header class="board-head">
       <h2>Results</h2>
@@ -281,7 +285,7 @@
       <div class="scroll">
         {#if loading}
           <!-- Saved sessions appear first, so a partial list must say more is coming. -->
-          <p class="reading" role="status">Reading your Claude Code and Codex history. The first load takes the longest.</p>
+          <p class="reading" role="status">Reading your session history. The first load takes the longest.</p>
           {#if sessions.length === 0}
             {#each { length: 8 } as _, index (index)}
               <div class="skeleton" aria-hidden="true"><i></i><i></i><span><i></i><i></i></span></div>
@@ -303,6 +307,7 @@
                 <span class="title" title={sessionTitle(session)}>{sessionTitle(session, 80)}</span>
                 <span class="meta">
                   {#if showProject}<span class="project">{projectLabel(session.project_path, session.project_name)}</span>{/if}
+                  {#if session.chatgpt_url && session.project_path !== CHATGPT_GROUP}<span class="flag" title="Stored in ChatGPT. Evertusk keeps a copy.">ChatGPT</span>{/if}
                   {#if savedSessionIds.has(session.session_id) && !savedMode}<span class="flag saved">Saved</span>{/if}
                   {#if session.archived_in_tool}<span class="flag" title="Archived inside {formatToolName(session.tool)}. Different from Saved, which keeps a copy in Evertusk.">Archived</span>{/if}
                   {#if session.forked_from_session_id}<span class="flag" title="Forked from {forkParentTitle(session)}">Forked</span>{/if}

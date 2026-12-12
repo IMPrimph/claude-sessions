@@ -33,6 +33,15 @@ export interface SessionInfo {
   // Parent session id when this session was forked/branched from another.
   forked_from_session_id: string | null;
   jsonl_path: string;
+  // Set for a Codex thread saved from ChatGPT: where it lives there.
+  chatgpt_url?: string | null;
+}
+
+// Fetching threads stored in ChatGPT: on or off, and how many of them have a saved copy.
+export interface ChatgptStatus {
+  enabled: boolean;
+  saved: number;
+  known: number;
 }
 
 export interface GlobalSearchResult {

@@ -1,12 +1,12 @@
 # Evertusk
 
-A lightweight Mac app to browse, search and read your Claude Code and Codex session history across all projects. Claude Code deletes sessions after 30 days by default; Evertusk can keep a copy of the ones you care about.
+A lightweight Mac app to browse, search and read your Claude Code, Codex and OpenCode session history across all projects. Claude Code deletes sessions after 30 days by default; Evertusk can keep a copy of the ones you care about.
 
-_Evertusk is an independent project. It is not affiliated with or endorsed by Anthropic or OpenAI._
+_Evertusk is an independent project. It is not affiliated with or endorsed by Anthropic, OpenAI or OpenCode._
 
 ## Features
 
-- Browse Claude Code and Codex sessions in one list, grouped by project folder, and search them all, including saved sessions that have expired
+- Browse Claude Code, Codex and OpenCode sessions in one list, grouped by project folder, and search them all, including saved sessions that have expired
 - Full conversation view: the agent's text, thinking, plans, recaps and every tool call with its input, output and screenshots
 - See what the raw logs bury: mid-turn interrupts, the options you picked, published artifacts, fork lineage, `!` shell commands, subagent reports, hook failures and API errors
 - Open any subagent or workflow agent's own transcript
@@ -54,7 +54,9 @@ python3 scripts/audit_transcripts.py   # what the app shows and exports vs your 
 
 ## How it works
 
-Reads session data from `~/.claude/projects/` and `~/.codex/` — the files Claude Code and Codex write locally. No data is sent anywhere; everything stays on your machine.
+Reads session data from `~/.claude/projects/`, `~/.codex/` and OpenCode's database (`~/.local/share/opencode/opencode.db`) — what Claude Code, Codex and OpenCode write locally. Nothing is uploaded; everything stays on your machine.
+
+ChatGPT chats and Work with ChatGPT threads, which the ChatGPT desktop app lists beside Codex sessions, live on ChatGPT's servers rather than in those files. Evertusk fetches your own from chatgpt.com, using the sign-in the ChatGPT app already saved, and keeps a copy in its archive folder. It never renews that sign-in. Turn it off in Settings → Storage.
 
 ## License
 

@@ -520,7 +520,7 @@
     font-size: 12px;
     font-weight: 600;
     padding: 2px 7px;
-    border-radius: 10px;
+    border-radius: 999px;
   }
 
   .badge-edit {

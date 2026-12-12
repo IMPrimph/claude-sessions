@@ -448,7 +448,8 @@ def audit_claude_recount(transcript, dump, markdown, listed):
                     retries += retry_key in seen_retries
                     seen_retries.add(retry_key)
                 after_local_notice = False
-            if "[Request interrupted" in text:
+            # The marker is the whole message; a summary or a peer's message quoting it isn't an Esc.
+            if text.strip() in ("[Request interrupted by user]", "[Request interrupted by user for tool use]"):
                 interrupts += 1
                 interrupt_times.append(entry.get("timestamp"))
             found_task = re.search(r"<task-id>(.*?)</task-id>.*?<status>(.*?)</status>", text, re.S)
@@ -605,7 +606,7 @@ def audit_session(transcript, dump, markdown, listed):
                     got = dump["results"].get(block["tool_use_id"])
                     if got is None:
                         report("tool result missing", tool_names.get(block["tool_use_id"]))
-                    elif wanted and wanted not in normalize(got["content"]) and not shown_as_binary(tool_output_text(block.get("content")), got["content"]):
+                    elif wanted and wanted not in normalize(got["content"]) and not shown_as_binary(text_of(block.get("content")), got["content"]):
                         report("tool result differs", tool_names.get(block["tool_use_id"]))
                 if isinstance(tool_use_result, dict):
                     for edited in (tool_use_result.get("bashEditDiff") or {}).get("files") or []:
@@ -692,8 +693,9 @@ def codex_entries(path):
 
 def shown_as_binary(raw, shown):
     """Raw bytes in tool output (a PNG sent to stdout) are replaced by a note, by design. The
-    note only counts if the raw text really is binary, using the app's own rule."""
-    binary = "\0" in raw or raw.count("\ufffd") * 100 > max(len(raw), 800)
+    note only counts if the raw text really is binary, using the app's own rule: NULs over 1% of
+    the text, or replacement characters over 1% of at least 800. `raw` must still have its NULs."""
+    binary = raw.count("\0") * 100 > len(raw) or raw.count("\ufffd") * 100 > max(len(raw), 800)
     return binary and shown.startswith("[Binary output of")
 
 
@@ -866,7 +868,9 @@ def audit_codex_session(entries, dump, markdown, listed_sessions):
             continue
         name, call_id = payload.get("name"), payload.get("call_id")
         checked["codex raw call"] += 1
-        if name in ("update_plan", "request_user_input", "request_user_input_async"):
+        # Plans and questions become their own blocks; a message sent mid-task reads as Codex's
+        # text, which the AgentMessage check above verifies.
+        if name in ("update_plan", "request_user_input", "request_user_input_async", "send_message_to_user", "send_message_to_user_async"):
             continue
         if call_id in item_ids or call_id in scripts_with_items:
             if call_id not in scripts_with_items and name != "request_user_input_async" and shown_tools[call_id] != 1:
@@ -949,10 +953,15 @@ def main():
         for folder in ("sessions", "archived_sessions")
         for path in glob.glob(os.path.expanduser(f"~/.codex/{folder}/**/rollout-*"), recursive=True)
     ]
-    transcripts = [path for path in all_claude if is_quiet(path)]
+    # A session copied into two folders keeps its id, and the app lists it once; its two files
+    # can't each be compared with a dump named after that id.
+    id_counts = collections.Counter(os.path.basename(path) for path in all_claude)
+    duplicated = sum(1 for path in all_claude if id_counts[os.path.basename(path)] > 1)
+    transcripts = [path for path in all_claude if is_quiet(path) and id_counts[os.path.basename(path)] == 1]
     codex_transcripts = [path for path in all_codex if is_quiet(path)]
-    skipped = len(all_claude) + len(all_codex) - len(transcripts) - len(codex_transcripts)
+    skipped = len(all_claude) + len(all_codex) - len(transcripts) - len(codex_transcripts) - duplicated
     with tempfile.TemporaryDirectory() as output_dir:
+        dump_started = time.time()
         subprocess.run(
             ["cargo", "run", "--quiet", "--example", "dump_sessions", "--", output_dir, *transcripts, *codex_transcripts],
             cwd=os.path.join(REPO_ROOT, "src-tauri"),
@@ -960,6 +969,10 @@ def main():
         )
         with open(f"{output_dir}/_listed.json") as listing_file:
             listed_sessions = {session["session_id"]: session for session in json.load(listing_file)}
+        # A session that was written to after the dump began no longer matches it.
+        written_meanwhile = [path for path in transcripts + codex_transcripts if os.path.getmtime(path) > dump_started]
+        transcripts = [path for path in transcripts if path not in written_meanwhile]
+        codex_transcripts = [path for path in codex_transcripts if path not in written_meanwhile]
         for transcript in transcripts:
             session_id = os.path.basename(transcript)[:-6]
             with open(f"{output_dir}/{session_id}.json") as dump_file, open(f"{output_dir}/{session_id}.md") as markdown_file:
@@ -970,7 +983,7 @@ def main():
             with open(f"{output_dir}/{dump_name}.json") as dump_file, open(f"{output_dir}/{dump_name}.md") as markdown_file:
                 audit_codex_session(codex_entries(transcript), json.load(dump_file), markdown_file.read(), listed_sessions)
 
-    print(f"Audited {len(transcripts)} Claude and {len(codex_transcripts)} Codex sessions ({skipped} skipped: written in the last {QUIET_SECONDS // 60} minutes):", ", ".join(f"{count} {kind}" for kind, count in checked.most_common()))
+    print(f"Audited {len(transcripts)} Claude and {len(codex_transcripts)} Codex sessions ({skipped} skipped: written in the last {QUIET_SECONDS // 60} minutes; {duplicated} skipped: the same session in two folders; {len(written_meanwhile)} skipped: written while auditing):", ", ".join(f"{count} {kind}" for kind, count in checked.most_common()))
     if not problems:
         print("No problems found.")
         return 0

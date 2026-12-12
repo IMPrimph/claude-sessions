@@ -19,6 +19,11 @@ use std::collections::{HashMap, HashSet};
 use std::io::Read;
 use std::time::SystemTime;
 
+#[path = "chatgpt.rs"]
+pub(super) mod chatgpt;
+#[path = "opencode.rs"]
+pub(super) mod opencode;
+
 /// Tags Codex wraps around context it feeds the model, not things the person typed.
 const INJECTED_TAGS: &[&str] = &[
     "environment_context",
@@ -30,14 +35,56 @@ const INJECTED_TAGS: &[&str] = &[
 /// Largest pasted file shown inside a prompt.
 const MAX_ATTACHMENT_BYTES: u64 = 2 * 1024 * 1024;
 
+/// Whether this code reads the session: a Codex rollout, a thread saved from ChatGPT, or an
+/// OpenCode session, which all become the same events.
 pub(super) fn is_codex_path(path: &Path) -> bool {
-    path.file_name().and_then(|name| name.to_str()).is_some_and(|name| name.starts_with("rollout-"))
+    path.file_name().and_then(|name| name.to_str()).is_some_and(|name| name.starts_with("rollout-")) || chatgpt::is_copy(path) || opencode::is_session(path)
 }
 
-/// `rollout-<time>-<uuid>.jsonl[.zst]` → the uuid, which is the thread id.
+/// Rows from another app's SQLite database (the ChatGPT app's, OpenCode's), through macOS's own
+/// sqlite3 so no database library is needed. While that app runs, a read-only open sees its
+/// latest writes. When it has closed the database, that open fails, and everything is in the
+/// main file, which is then read as is.
+fn query(database: &Path, sql: &str) -> Result<Vec<Value>, String> {
+    let run = |target: String, read_only: bool| {
+        let mut command = std::process::Command::new("/usr/bin/sqlite3");
+        if read_only {
+            command.arg("-readonly");
+        }
+        command.arg("-json").arg(target).arg(sql).output()
+    };
+    let mut output = run(database.to_string_lossy().to_string(), true);
+    if !output.as_ref().is_ok_and(|finished| finished.status.success()) {
+        output = run(format!("file:{}?immutable=1", uri_path(database)), false);
+    }
+    let output = output.map_err(|run_error| format!("Couldn't run sqlite3: {}", run_error))?;
+    if !output.status.success() {
+        return Err(String::from_utf8_lossy(&output.stderr).trim().to_string());
+    }
+    let text = String::from_utf8_lossy(&output.stdout);
+    if text.trim().is_empty() {
+        return Ok(Vec::new());
+    }
+    serde_json::from_str(&text).map_err(|parse_error| format!("Unexpected sqlite3 output: {}", parse_error))
+}
+
+/// A path as the file part of an SQLite URI.
+fn uri_path(path: &Path) -> String {
+    path.to_string_lossy()
+        .chars()
+        .map(|character| match character {
+            '%' | '?' | '#' | ' ' => format!("%{:02X}", character as u32),
+            other => other.to_string(),
+        })
+        .collect()
+}
+
+
+/// `rollout-<time>-<uuid>.jsonl[.zst]` → the uuid, which is the thread id. A thread saved from
+/// ChatGPT is `<id>.json.zst`.
 pub(super) fn session_id_from_path(path: &Path) -> String {
     let name = path.file_name().and_then(|name| name.to_str()).unwrap_or("");
-    let stem = name.trim_end_matches(".zst").trim_end_matches(".jsonl");
+    let stem = name.trim_end_matches(".zst").trim_end_matches(".jsonl").trim_end_matches(".json");
     let start = stem.char_indices().rev().nth(35).map_or(0, |(index, _)| index);
     stem[start..].to_string()
 }
@@ -227,9 +274,23 @@ pub(super) struct CodexMeta {
     pub ended_early: bool,
     /// The file has the line every session starts with.
     pub has_session_meta: bool,
+    /// Set for a thread saved from ChatGPT.
+    pub chatgpt: Option<ChatgptFacts>,
+}
+
+#[derive(Clone, Default, Serialize, Deserialize)]
+pub(super) struct ChatgptFacts {
+    pub title: Option<String>,
+    /// The ChatGPT project (`g-p-…`) it's in, which the desktop app may pair with a folder.
+    pub project: Option<String>,
+    /// Archived in ChatGPT.
+    pub archived: bool,
 }
 
 fn read_meta(path: &Path) -> Result<CodexMeta, String> {
+    if chatgpt::is_copy(path) {
+        return chatgpt::read_meta(path);
+    }
     let mut meta = CodexMeta { id: session_id_from_path(path), ..Default::default() };
     let mut lines = read_lines(path)?;
     for line in lines.by_ref() {
@@ -304,6 +365,9 @@ fn read_meta(path: &Path) -> Result<CodexMeta, String> {
 static CODEX_INDEX: FileIndex<CodexMeta> = FileIndex::new("codex-index");
 
 fn cached_meta(path: &Path) -> Option<CodexMeta> {
+    if opencode::is_session(path) {
+        return opencode::meta(path);
+    }
     CODEX_INDEX.get_or_read(path, |file| read_meta(file).ok())
 }
 
@@ -342,6 +406,7 @@ fn scan_rollouts() -> (Vec<PathBuf>, Vec<PathBuf>) {
         collect_rollouts(&home.join("sessions"), &mut found, &mut locked);
         collect_rollouts(&home.join("archived_sessions"), &mut found, &mut locked);
     }
+    found.extend(chatgpt::saved_copies());
     (found, locked)
 }
 
@@ -384,10 +449,10 @@ fn session_info(path: &Path, meta: &CodexMeta, names: &HashMap<String, String>) 
     SessionInfo {
         session_id: meta.id.clone(),
         tool: "codex".to_string(),
-        archived_in_tool: path.components().any(|part| part.as_os_str() == "archived_sessions"),
+        archived_in_tool: path.components().any(|part| part.as_os_str() == "archived_sessions") || meta.chatgpt.as_ref().is_some_and(|facts| facts.archived),
         summary: None,
         custom_title: None,
-        ai_title: names.get(&meta.id).cloned(),
+        ai_title: names.get(&meta.id).cloned().or_else(|| meta.chatgpt.as_ref().and_then(|facts| facts.title.clone())),
         first_prompt: meta.first_prompt.clone(),
         project_path: meta.cwd.clone(),
         project_name: project_name_of(&meta.cwd),
@@ -398,6 +463,7 @@ fn session_info(path: &Path, meta: &CodexMeta, names: &HashMap<String, String>) 
         git_branch: meta.branch.clone(),
         forked_from_session_id: meta.forked_from.clone(),
         jsonl_path: path.to_string_lossy().to_string(),
+        chatgpt_url: meta.chatgpt.is_some().then(|| chatgpt::url(&meta.id)),
     }
 }
 
@@ -416,12 +482,23 @@ pub(super) fn in_parallel<Item: Sync, Output: Send>(items: &[Item], work: impl F
 }
 
 /// Conversations only: helpers belong to their parent, and files that never reached a
-/// prompt (a window opened and closed) aren't sessions anyone wants to see.
+/// prompt (a window opened and closed) aren't sessions anyone wants to see. A thread saved from
+/// ChatGPT may have no folder of its own; `chatgpt::folder_of` finds where it belongs.
 pub(super) fn sessions() -> Vec<SessionInfo> {
     let names = thread_names();
-    in_parallel(&all_rollouts(), |path| {
+    let rollouts = all_rollouts();
+    let project_folders = if rollouts.iter().any(|path| chatgpt::is_copy(path)) { chatgpt::project_folders() } else { HashMap::new() };
+    in_parallel(&rollouts, |path| {
         let meta = cached_meta(path)?;
-        (!meta.is_subagent && meta.prompts + meta.inherited_prompts > 0 && !meta.cwd.is_empty()).then(|| session_info(path, &meta, &names))
+        if meta.is_subagent || meta.prompts + meta.inherited_prompts == 0 {
+            return None;
+        }
+        let mut info = session_info(path, &meta, &names);
+        if meta.chatgpt.is_some() {
+            info.project_path = chatgpt::folder_of(&meta, &project_folders);
+            info.project_name = project_name_of(&info.project_path);
+        }
+        (!info.project_path.is_empty()).then_some(info)
     })
 }
 
@@ -472,6 +549,8 @@ struct CodexSession {
     fork_timestamp: String,
     /// Token totals had already reached this when the fork began.
     inherited_usage: (u64, u64, u64, u64),
+    /// What the tool recorded the session cost. Codex records none.
+    cost: Option<f64>,
 }
 
 impl CodexSession {
@@ -525,16 +604,20 @@ const FORK_BURST_GAP_MS: i64 = 2000;
 fn load_session(path: &Path) -> Result<std::sync::Arc<CodexSession>, String> {
     type Entry = (PathBuf, SystemTime, u64, std::sync::Arc<CodexSession>);
     static CURRENT: std::sync::Mutex<Option<Entry>> = std::sync::Mutex::new(None);
-    let info = fs::metadata(path).map_err(|read_error| format!("Cannot read session: {}", read_error))?;
-    let modified = info.modified().map_err(|read_error| format!("Cannot read session: {}", read_error))?;
+    let stamp = if opencode::is_session(path) {
+        opencode::stamp(path)
+    } else {
+        fs::metadata(path).and_then(|info| Ok((info.modified()?, info.len())))
+    };
+    let (modified, size) = stamp.map_err(|read_error| format!("Cannot read session: {}", read_error))?;
     let mut guard = CURRENT.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     if let Some((cached_path, cached_modified, cached_size, session)) = guard.as_ref() {
-        if cached_path == path && *cached_modified == modified && *cached_size == info.len() {
+        if cached_path == path && *cached_modified == modified && *cached_size == size {
             return Ok(session.clone());
         }
     }
     let session = std::sync::Arc::new(parse_session(path)?);
-    *guard = Some((path.to_path_buf(), modified, info.len(), session.clone()));
+    *guard = Some((path.to_path_buf(), modified, size, session.clone()));
     Ok(session)
 }
 
@@ -769,6 +852,12 @@ fn resolve_viewed_image(call: &mut ToolCall) {
 }
 
 fn parse_session(path: &Path) -> Result<CodexSession, String> {
+    if chatgpt::is_copy(path) {
+        return chatgpt::parse_session(path);
+    }
+    if opencode::is_session(path) {
+        return opencode::parse_session(path);
+    }
     let mut lines = read_lines(path)?;
     let entries: Vec<Value> = lines.by_ref().filter_map(|line| serde_json::from_str(&line).ok()).collect();
     let session_meta = entries.iter().find(|entry| text_field(entry, "type") == "session_meta").map(|entry| &entry["payload"]);
@@ -960,6 +1049,14 @@ fn parse_session(path: &Path) -> Result<CodexSession, String> {
                                 .map(|step| PlanItem { content: text_field(step, "step").to_string(), status: text_field(step, "status").to_string() })
                                 .collect();
                             session.events.push(Event::Block { block: MessageBlock::Plan { items }, timestamp });
+                        }
+                    }
+                    // A message Codex sent the person mid-task: it reads as Codex talking, not as a
+                    // tool. The item recorded with the same id is the same words, and is skipped.
+                    "send_message_to_user" | "send_message_to_user_async" => {
+                        let text = text_field(&arguments, "message");
+                        if !text.trim().is_empty() {
+                            session.events.push(Event::Block { block: MessageBlock::Text { text: text.to_string() }, timestamp });
                         }
                     }
                     "request_user_input" | "request_user_input_async" => {
@@ -1688,6 +1785,9 @@ pub(super) fn tool_input(path: &Path, tool_use_id: &str) -> Result<String, Strin
 }
 
 pub(super) fn questions(path: &Path) -> Result<HashMap<String, Vec<AnsweredQuestion>>, String> {
+    if chatgpt::is_copy(path) || opencode::is_session(path) {
+        return Ok(HashMap::new());
+    }
     let mut asked: HashMap<String, Vec<Value>> = HashMap::new();
     let mut parsed = HashMap::new();
     for line in read_lines(path)? {
@@ -1750,7 +1850,7 @@ pub(super) fn questions(path: &Path) -> Result<HashMap<String, Vec<AnsweredQuest
 
 pub(super) fn stats(path: &Path) -> Result<SessionStats, String> {
     let session = load_session(path)?;
-    let mut stats = SessionStats { models: session.models.clone(), active_ms: session.active_ms, assistant_count: session.turns, ..Default::default() };
+    let mut stats = SessionStats { models: session.models.clone(), active_ms: session.active_ms, assistant_count: session.turns, cost_usd: session.cost, ..Default::default() };
     (stats.input_tokens, stats.output_tokens, stats.cache_read_tokens, stats.cache_creation_tokens) = session.usage;
     stats.inherited_prompts = user_prompts(session.inherited()) as u32;
     let mut tool_counts: HashMap<String, u64> = HashMap::new();
@@ -1810,7 +1910,8 @@ fn split_unified_diff(diff: &str) -> (Option<String>, Option<String>) {
 pub(super) fn file_changes(path: &Path) -> Result<Vec<FileChange>, String> {
     let meta = cached_meta(path).unwrap_or_default();
     let session = load_session(path)?;
-    Ok(file_changes_across(&session, &child_paths(&meta.id), &meta.cwd))
+    let children = if opencode::is_session(path) { opencode::child_paths(path) } else { child_paths(&meta.id) };
+    Ok(file_changes_across(&session, &children, &meta.cwd))
 }
 
 /// A session's own edits plus those of the helpers it spawned.
@@ -1847,6 +1948,9 @@ fn child_paths(parent_id: &str) -> Vec<PathBuf> {
 }
 
 pub(super) fn subagents(path: &Path) -> Vec<SubagentInfo> {
+    if opencode::is_session(path) {
+        return opencode::subagents(path);
+    }
     let parent_id = session_id_from_path(path);
     let mut children: Vec<SubagentInfo> = child_paths(&parent_id)
         .iter()
@@ -1901,6 +2005,10 @@ fn search_session(session: &SessionInfo, query_words: &[&str]) -> Option<GlobalS
         let preview = session.first_prompt.clone().filter(|prompt| prompt != &session_name).unwrap_or_default();
         return Some(make_result(preview.chars().take(200).collect(), "session_name", session.created.clone()));
     }
+    if chatgpt::is_copy(Path::new(&session.jsonl_path)) {
+        let (text, timestamp) = chatgpt::find_message(Path::new(&session.jsonl_path), query_words)?;
+        return Some(make_result(match_snippet(&text, query_words), "message", Some(timestamp)));
+    }
     for line in read_lines(Path::new(&session.jsonl_path)).ok()? {
         // A pasted file's words are in the file, not the line.
         if !line.contains("\"item_completed\"") || !(line_may_match(&line) || line.contains("/attachments/")) {
@@ -1944,6 +2052,29 @@ mod tests {
 
     fn item(body: &str) -> String {
         format!(r#"{{"timestamp":"2026-10-01T10:00:01Z","type":"event_msg","payload":{{"type":"item_completed","item":{}}}}}"#, body)
+    }
+
+    #[test]
+    fn a_message_sent_mid_task_reads_as_codex_talking() {
+        let call = r#"{"timestamp":"2026-10-01T10:00:02Z","type":"response_item","payload":{"type":"function_call","name":"send_message_to_user_async","arguments":"{\"message\":\"Release is live. Please tap your key.\"}","call_id":"call_msg"}}"#;
+        let output = r#"{"timestamp":"2026-10-01T10:00:03Z","type":"response_item","payload":{"type":"function_call_output","call_id":"call_msg","output":"{\"accepted\":true}"}}"#;
+        let path = rollout("send_message", &[
+            META,
+            &item(r#"{"type":"UserMessage","id":"u","content":[{"type":"text","text":"ship it"}]}"#),
+            call,
+            &item(r#"{"type":"AgentMessage","id":"call_msg","phase":"final_answer","content":[{"type":"Text","text":"Release is live. Please tap your key."}]}"#),
+            output,
+        ]);
+        let messages = parse_messages(&path).unwrap();
+        let session_stats = stats(&path).unwrap();
+        let _ = fs::remove_dir_all(path.parent().unwrap());
+        let blocks: Vec<String> = messages[1].blocks.iter().map(|block| match block {
+            MessageBlock::Text { text } => format!("text:{}", text),
+            MessageBlock::Tool { name, .. } => format!("tool:{}", name),
+            _ => "other".to_string(),
+        }).collect();
+        assert_eq!(blocks, vec!["text:Release is live. Please tap your key."], "once, as text");
+        assert!(session_stats.tool_counts.is_empty());
     }
 
     #[test]

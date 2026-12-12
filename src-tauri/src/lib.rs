@@ -8,6 +8,8 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_clipboard_manager::init())
         .setup(|app| {
+            commands::remember_data_dir(app.handle());
+            commands::start_chatgpt_fetching();
             commands::allow_archive_images(app.handle());
             Ok(())
         })
@@ -41,6 +43,8 @@ pub fn run() {
             commands::get_tool_input,
             commands::read_local_image,
             commands::reveal_in_finder,
+            commands::get_chatgpt_status,
+            commands::set_chatgpt_fetching,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

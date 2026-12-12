@@ -10,7 +10,7 @@ A Tauri desktop app for macOS (12+), rendered in WKWebView. Windows open at 1200
 
 ## Users
 
-Heavy multi-tool users of AI coding agents: dozens of project folders, hundreds of sessions, several tools (Claude Code and Codex today), long runs with subagents and workflows. They arrive mid-work, usually with a specific thing in mind, and want to get back to their editor quickly. Plain language keeps newcomers oriented, but the design is tuned for the heavy user first.
+Heavy multi-tool users of AI coding agents: dozens of project folders, hundreds of sessions, several tools (Claude Code, Codex and OpenCode today), long runs with subagents and workflows. They arrive mid-work, usually with a specific thing in mind, and want to get back to their editor quickly. Plain language keeps newcomers oriented, but the design is tuned for the heavy user first.
 
 ## Product Purpose
 
@@ -22,7 +22,7 @@ One local history across agent tools, faithful to the raw transcripts. An agent 
 
 ## Operating Context
 
-- Reads local files only: `~/.claude/projects` and `~/.codex`. Nothing is uploaded, and there is no server or account.
+- Reads local files: `~/.claude/projects`, `~/.codex` and OpenCode's database (`~/.local/share/opencode/opencode.db`, read-only). Nothing is uploaded, and there is no server or account. The one exception to local-only: threads stored in ChatGPT (chats and Work with ChatGPT) are fetched from chatgpt.com with the ChatGPT app's saved sign-in, never renewed, and kept in the archive. On by default; Settings turns it off.
 - One folder can hold sessions from several tools, and more tools may follow. A project is a folder path, not a tool.
 - Used alongside an editor and terminal, in short visits, with sessions that may still be running.
 - Sessions range from a few messages to thousands of tool calls, hundreds of agents and hundreds of MB. Some have expired and live only in the local archive.
@@ -32,7 +32,7 @@ One local history across agent tools, faithful to the raw transcripts. An agent 
 - Current: browse and search sessions; full conversation with thinking, tool input and output, plans, recaps, questions, artifacts, shell commands, hooks and errors; subagent and workflow transcripts; file diffs; session stats; save/archive; message bookmarks; Markdown export; dark, light and bright themes; keyboard shortcuts; auto-update.
 - Tool coverage differs. Cost exists only for Claude Code (from its own records). Codex thinking is often encrypted, and Codex records tokens but no cost. Saving a copy applies only to Claude Code sessions. Never imply a tool has data it doesn't.
 - Transcript formats are undocumented and change often. `scripts/audit_transcripts.py` guards fidelity.
-- Stack: Tauri 2, Rust, Svelte 5, TypeScript. Local-only network policy apart from the updater; a strict CSP.
+- Stack: Tauri 2, Rust, Svelte 5, TypeScript. Local-only network policy apart from the updater and chatgpt.com (for threads stored there); a strict CSP.
 - Undecided: PDF export, pricing, team features, app signing timing.
 
 ## Brand Commitments

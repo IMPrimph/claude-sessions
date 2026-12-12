@@ -10,14 +10,14 @@ export const GET = () => new Response(`# Evertusk
 
 - Price: free. No account and no signup.
 - Current version: ${VERSION}. Requires macOS 12 or later, on Apple Silicon or Intel.
-- Tools covered: Claude Code and Codex.
+- Tools covered: Claude Code, Codex (including threads the ChatGPT desktop app stores in ChatGPT) and OpenCode.
 - Search: across session names and every message, in all sessions.
 - Session view: messages, thinking, tool calls and output, subagents, pasted images, plans, interrupts, answers to questions, files changed, tokens, and cost for Claude Code.
 - Saving: full local copies of Claude Code sessions only. Codex messages can be bookmarked. Export to Markdown works for both.
-- Privacy: reads local files only. Its only automatic network request is the update check.
+- Privacy: reads local files and uploads nothing. Automatic network requests: the update check, and fetching your own threads stored in ChatGPT from chatgpt.com (can be turned off).
 - App signing: not signed by Apple yet, so the first launch needs \`xattr -cr /Applications/Evertusk.app\`.
 - License: source-available under FSL-1.1-MIT: ${GITHUB_URL}
-- Not affiliated with or endorsed by Anthropic or OpenAI.
+- Not affiliated with or endorsed by Anthropic, OpenAI or OpenCode.
 
 ## Pages
 

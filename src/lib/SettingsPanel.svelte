@@ -10,6 +10,7 @@
     type DateFormat,
   } from "./preferences.svelte";
   import { closeDialog, modal } from "./dialog";
+  import type { ChatgptStatus } from "./types";
 
   let {
     onClose,
@@ -28,6 +29,33 @@
   let appVersion = $state("");
   getVersion().then((version) => (appVersion = version));
 
+  // ── Threads stored in ChatGPT ───────────────────────────────
+  // The app keeps this setting, not the window: fetching runs while the window is hidden.
+  const fetchChoices = [
+    { value: true, label: "On" },
+    { value: false, label: "Off" },
+  ];
+  let fetchingChatgpt = $state<boolean | null>(null);
+  let fetchProgress = $state("");
+  let fetchError = $state("");
+
+  invoke<ChatgptStatus>("get_chatgpt_status")
+    .then((status) => {
+      fetchingChatgpt = status.enabled;
+      if (status.known > 0) fetchProgress = `${status.saved} of ${status.known} saved`;
+    })
+    .catch((readError) => (fetchError = String(readError)));
+
+  async function setFetching(enabled: boolean) {
+    fetchError = "";
+    try {
+      await invoke("set_chatgpt_fetching", { enabled });
+      fetchingChatgpt = enabled;
+    } catch (saveError) {
+      fetchError = String(saveError);
+    }
+  }
+
   const dateFormats: { value: DateFormat; label: string; description: string }[] = [
     { value: "relative", label: "Relative", description: "“2 hours ago”, “Yesterday”" },
     { value: "absolute", label: "Absolute", description: "A date, such as “Oct 7”" },
@@ -37,6 +65,7 @@
   interface ArchiveInfo {
     path: string;
     session_count: number;
+    chatgpt_count: number;
     total_bytes: number;
     is_custom: boolean;
   }
@@ -163,6 +192,12 @@
             <span class="storage-stat-value">{archive?.session_count ?? 0}</span>
             <span class="storage-stat-label">sessions</span>
           </div>
+          {#if archive?.chatgpt_count}
+            <div class="storage-stat">
+              <span class="storage-stat-value">{archive.chatgpt_count}</span>
+              <span class="storage-stat-label">ChatGPT threads</span>
+            </div>
+          {/if}
           <div class="storage-stat">
             <span class="storage-stat-value">{archive ? formatBytes(archive.total_bytes) : "—"}</span>
             <span class="storage-stat-label">on disk</span>
@@ -187,10 +222,33 @@
           {/if}
         </div>
       </div>
+
+      <div class="setting-row setting-row-spaced">
+        <div class="setting-info">
+          <div class="setting-name" id="chatgpt-fetch-label">Threads stored in ChatGPT</div>
+          <div class="setting-help">
+            ChatGPT chats and Work with ChatGPT threads aren't kept on this Mac. Evertusk saves a
+            copy of each here, fetched from chatgpt.com with the sign-in the ChatGPT app already
+            has. It never renews that sign-in. Turning this off keeps the copies already saved.
+          </div>
+          {#if fetchProgress}<div class="setting-help fetch-progress">{fetchProgress}</div>{/if}
+        </div>
+        <div class="segmented" role="radiogroup" aria-labelledby="chatgpt-fetch-label">
+          {#each fetchChoices as option}
+            <label class="segment" class:segment-active={fetchingChatgpt === option.value}>
+              <input class="sr-only" type="radio" name="chatgpt-fetch" checked={fetchingChatgpt === option.value} onchange={() => setFetching(option.value)} />
+              {option.label}
+            </label>
+          {/each}
+        </div>
+      </div>
+      {#if fetchError}
+        <div class="storage-error" role="alert">{fetchError}</div>
+      {/if}
     </section>
 
     <footer>
-      <span class="footer-hint">Evertusk {appVersion} · Not affiliated with Anthropic or OpenAI.</span>
+      <span class="footer-hint">Evertusk {appVersion} · Not affiliated with Anthropic, OpenAI or OpenCode.</span>
       <button class="storage-btn" onclick={() => onCheckUpdates?.()}>Check for updates</button>
     </footer>
     <p class="update-note" role="status">{updateNote}</p>
@@ -278,11 +336,17 @@
     line-height: 1.4;
   }
 
+  .fetch-progress {
+    margin-top: 4px;
+    color: var(--text-secondary);
+    font-variant-numeric: tabular-nums;
+  }
+
   .segmented {
     display: inline-flex;
     background: var(--bg-app);
     border: 1px solid var(--border);
-    border-radius: 7px;
+    border-radius: 6px;
     padding: 2px;
     gap: 1px;
     flex-shrink: 0;

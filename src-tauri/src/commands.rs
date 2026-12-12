@@ -50,6 +50,9 @@ pub struct SessionInfo {
     /// resolves it to the parent's title and shows a "fork of …" badge.
     pub forked_from_session_id: Option<String>,
     pub jsonl_path: String,
+    /// Where the thread lives in ChatGPT, for a Codex thread saved from there.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub chatgpt_url: Option<String>,
 }
 
 #[derive(Debug, Serialize, Clone, Default)]
@@ -407,18 +410,38 @@ fn archive_root(app: &tauri::AppHandle) -> Result<PathBuf, String> {
         .path()
         .app_data_dir()
         .map_err(|resolve_error| format!("Cannot resolve app data dir: {}", resolve_error))?;
+    Ok(archive_root_in(&data_dir))
+}
 
+/// The app's data folder, for code that runs without an app handle, such as the session list.
+static DATA_DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
+pub(crate) fn remember_data_dir(app: &tauri::AppHandle) {
+    if let Ok(data_dir) = app.path().app_data_dir() {
+        let _ = DATA_DIR.set(data_dir);
+    }
+}
+
+/// `archive_root`, read fresh each time so a move in Settings is picked up at once.
+fn current_archive_root() -> Option<PathBuf> {
+    DATA_DIR.get().map(|data_dir| archive_root_in(data_dir))
+}
+
+/// Folders in the archive that aren't saved sessions.
+const SHARED_ARCHIVE_FOLDERS: &[&str] = &["image-cache", codex::chatgpt::FOLDER];
+
+fn archive_root_in(data_dir: &Path) -> PathBuf {
     if let Ok(text) = fs::read_to_string(data_dir.join("config.json")) {
         if let Ok(value) = serde_json::from_str::<Value>(&text) {
             if let Some(custom) = value.get("archivePath").and_then(|path| path.as_str()) {
                 let trimmed = custom.trim();
                 if !trimmed.is_empty() {
-                    return Ok(PathBuf::from(trimmed));
+                    return PathBuf::from(trimmed);
                 }
             }
         }
     }
-    Ok(data_dir.join("archive"))
+    data_dir.join("archive")
 }
 
 /// Recursive total size of a directory in bytes (0 if it doesn't exist).
@@ -441,6 +464,8 @@ fn dir_size(path: &Path) -> u64 {
 pub struct ArchiveInfo {
     pub path: String,
     pub session_count: u64,
+    /// Threads saved from ChatGPT, which `total_bytes` includes.
+    pub chatgpt_count: u64,
     pub total_bytes: u64,
     /// True when using a user-chosen location rather than the app default.
     pub is_custom: bool,
@@ -457,16 +482,23 @@ fn archive_info(app: &tauri::AppHandle) -> Result<ArchiveInfo, String> {
     let mut session_count = 0;
     if let Ok(entries) = fs::read_dir(&root) {
         for entry in entries.flatten() {
-            // Each archived session is its own dir; the shared image-cache dir isn't one.
-            if entry.path().is_dir() && entry.file_name() != "image-cache" {
+            // Each archived session is its own dir; the shared folders aren't sessions.
+            if entry.path().is_dir() && !SHARED_ARCHIVE_FOLDERS.iter().any(|shared| entry.file_name() == *shared) {
                 session_count += 1;
             }
         }
     }
+    let chatgpt_count = fs::read_dir(root.join(codex::chatgpt::FOLDER))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|entry| codex::chatgpt::is_copy(&entry.path()))
+        .count() as u64;
 
     Ok(ArchiveInfo {
         path: root.to_string_lossy().to_string(),
         session_count,
+        chatgpt_count,
         total_bytes: dir_size(&root),
         is_custom: root != default_root,
     })
@@ -794,7 +826,7 @@ fn archived_sessions_in(root: &Path) -> Vec<SessionInfo> {
     let mut sessions = Vec::new();
     for entry in entries.flatten() {
         let session_id = entry.file_name().to_string_lossy().to_string();
-        if session_id == "image-cache" || !entry.path().is_dir() {
+        if SHARED_ARCHIVE_FOLDERS.contains(&session_id.as_str()) || !entry.path().is_dir() {
             continue;
         }
         // Only count it as saved if the transcript is actually present.
@@ -835,6 +867,7 @@ fn archived_sessions_in(root: &Path) -> Vec<SessionInfo> {
             git_branch: None,
             forked_from_session_id: detect_fork_parent(&jsonl_path),
             jsonl_path: jsonl_path.to_string_lossy().to_string(),
+            chatgpt_url: None,
             session_id,
         });
     }
@@ -1009,7 +1042,7 @@ impl FileChangeLog {
 #[tauri::command(async)]
 pub fn get_session_file_changes(jsonl_path: String) -> Result<Vec<FileChange>, String> {
     let path = PathBuf::from(&jsonl_path);
-    if !path.exists() {
+    if !transcript_exists(&path) {
         return Err(format!("Session file not found: {}", jsonl_path));
     }
     if codex::is_codex_path(&path) {
@@ -1232,6 +1265,8 @@ pub fn get_read_problems() -> Vec<String> {
     let Some(home) = dirs::home_dir() else { return vec!["Can't find your home folder.".to_string()] };
     let mut problems = claude_read_problems(&home.join(".claude").join("projects"));
     problems.extend(codex::read_problems());
+    problems.extend(codex::chatgpt::problem());
+    problems.extend(codex::opencode::read_problems());
     problems
 }
 
@@ -1277,6 +1312,37 @@ fn claude_read_problems(projects: &Path) -> Vec<String> {
     problems
 }
 
+/// Fetching Codex threads stored in ChatGPT: whether it's on (Settings → Storage), and how many of
+/// the threads the ChatGPT app lists already have a saved copy.
+#[derive(Debug, Serialize, Clone, Default)]
+pub struct ChatgptStatus {
+    pub enabled: bool,
+    pub saved: u32,
+    pub known: u32,
+}
+
+#[tauri::command(async)]
+pub fn get_chatgpt_status() -> ChatgptStatus {
+    let enabled = codex::chatgpt::fetching_enabled();
+    let (saved, known) = codex::chatgpt::progress();
+    ChatgptStatus { enabled, saved, known }
+}
+
+/// Turning it on fetches now; turning it off stops a fetch under way before its next request.
+#[tauri::command]
+pub fn set_chatgpt_fetching(enabled: bool) -> Result<(), String> {
+    codex::chatgpt::set_fetching(enabled)
+}
+
+pub(crate) fn start_chatgpt_fetching() {
+    codex::chatgpt::start();
+}
+
+/// An OpenCode session has no file of its own: its path names it inside OpenCode's database.
+fn transcript_exists(path: &Path) -> bool {
+    path.exists() || codex::opencode::is_session(path)
+}
+
 /// Which of these folders still exist, for projects known only from saved sessions.
 #[tauri::command(async)]
 pub fn existing_folders(paths: Vec<String>) -> Vec<String> {
@@ -1302,7 +1368,8 @@ pub fn get_projects() -> Result<Vec<ProjectInfo>, String> {
                 }
             }
             None => projects.push(ProjectInfo {
-                folder_exists: Path::new(&session.project_path).exists(),
+                // A group that isn't a folder, like ChatGPT's, can't have gone missing.
+                folder_exists: !Path::new(&session.project_path).is_absolute() || Path::new(&session.project_path).exists(),
                 tools: vec![session.tool],
                 short_path: home_relative_path(&session.project_path, &home),
                 project_name: session.project_name,
@@ -1484,6 +1551,7 @@ fn session_from_transcript(path: &Path, project_path: &str) -> SessionInfo {
         git_branch: None,
         forked_from_session_id: detect_fork_parent(path),
         jsonl_path: path.to_string_lossy().to_string(),
+        chatgpt_url: None,
     }
 }
 
@@ -1521,6 +1589,7 @@ fn indexed_sessions(project_dir: &Path, project_path: &str) -> Vec<SessionInfo> 
             git_branch: entry.git_branch,
             forked_from_session_id: detect_fork_parent(&jsonl_path),
             jsonl_path: jsonl_path.to_string_lossy().to_string(),
+            chatgpt_url: None,
         });
     }
     sessions
@@ -1533,6 +1602,7 @@ pub fn scan_projects() -> Result<Vec<SessionInfo>, String> {
     static SCAN_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let _scan_guard = SCAN_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     let mut sessions: Vec<SessionInfo> = codex::sessions();
+    sessions.extend(codex::opencode::sessions());
     for session in &mut sessions {
         session.project_path = normalize_project_path(&session.project_path);
         session.project_name = project_name_of(&session.project_path);
@@ -1640,9 +1710,24 @@ fn match_snippet(text: &str, query_words: &[&str]) -> String {
             before_match
         })
         .count();
-    let start = match_char.saturating_sub(LEAD_IN);
-    let snippet: String = text.chars().skip(start).take(WINDOW).collect();
-    if start > 0 { format!("…{}", snippet.trim_start()) } else { snippet }
+    let characters: Vec<char> = text.chars().collect();
+    let mut start = match_char.saturating_sub(LEAD_IN);
+    // Start on a word and end on one, rather than inside them.
+    if start > 0 && !characters[start - 1].is_whitespace() {
+        if let Some(offset) = characters[start..match_char].iter().position(|character| character.is_whitespace()) {
+            start += offset + 1;
+        }
+    }
+    let mut end = (start + WINDOW).min(characters.len());
+    if end < characters.len() {
+        if let Some(offset) = characters[start..end].iter().rposition(|character| character.is_whitespace()).filter(|offset| start + offset > match_char) {
+            end = start + offset;
+        }
+    }
+    let snippet: String = characters[start..end].iter().collect();
+    let lead = if start > 0 { "…" } else { "" };
+    let tail = if end < characters.len() { "…" } else { "" };
+    format!("{}{}{}", lead, snippet.trim(), tail)
 }
 
 /// Search one transcript by session name, then by message text. Returns its first hit.
@@ -1751,16 +1836,20 @@ pub fn search_every_tool(query: &str, tool: Option<&str>, archived: &[SessionInf
     static LATEST_SEARCH: AtomicU64 = AtomicU64::new(0);
     let this_search = LATEST_SEARCH.fetch_add(1, Ordering::SeqCst) + 1;
     let is_stale = move || LATEST_SEARCH.load(Ordering::SeqCst) != this_search;
-    let mut results = if tool == Some("codex") {
-        Vec::new()
-    } else {
+    let wants = |name: &str| tool.is_none_or(|wanted| wanted == name);
+    let mut results = if wants("claude") {
         search_transcripts_unless(query, get_claude_projects_dir().ok().as_deref(), archived, &is_stale)
+    } else {
+        Vec::new()
     };
     let query_lower = query.to_lowercase();
     let query_words: Vec<&str> = query_lower.split_whitespace().collect();
-    if !query_words.is_empty() && tool != Some("claude") {
+    if !query_words.is_empty() && wants("codex") {
         results.extend(codex::search(&query_words, &is_stale));
         results.extend(codex_project_matches(&query_words, &results));
+    }
+    if !query_words.is_empty() && wants("opencode") {
+        results.extend(codex::opencode::search(&query_words, &is_stale));
     }
     results.sort_by_key(|result| std::cmp::Reverse(timestamp_millis(result.timestamp.as_deref())));
     results.truncate(50);
@@ -1937,7 +2026,7 @@ fn is_failed_hook_type(attachment_type: &str) -> bool {
 #[tauri::command(async)]
 pub fn get_session_stats(jsonl_path: String) -> Result<SessionStats, String> {
     let path = PathBuf::from(&jsonl_path);
-    if !path.exists() {
+    if !transcript_exists(&path) {
         return Err(format!("Session file not found: {}", jsonl_path));
     }
     if codex::is_codex_path(&path) {
@@ -2224,7 +2313,7 @@ pub fn get_tool_results(
     jsonl_path: String,
 ) -> Result<std::collections::HashMap<String, ToolResultPayload>, String> {
     let path = PathBuf::from(&jsonl_path);
-    if !path.exists() {
+    if !transcript_exists(&path) {
         return Err(format!("Session file not found: {}", jsonl_path));
     }
     if codex::is_codex_path(&path) {
@@ -2389,7 +2478,7 @@ pub fn get_session_questions(
     jsonl_path: String,
 ) -> Result<std::collections::HashMap<String, Vec<AnsweredQuestion>>, String> {
     let path = PathBuf::from(&jsonl_path);
-    if !path.exists() {
+    if !transcript_exists(&path) {
         return Err(format!("Session file not found: {}", jsonl_path));
     }
     if codex::is_codex_path(&path) {
@@ -2586,7 +2675,7 @@ pub fn get_session_artifacts(
     jsonl_path: String,
 ) -> Result<std::collections::HashMap<String, SessionArtifact>, String> {
     let path = PathBuf::from(&jsonl_path);
-    if !path.exists() {
+    if !transcript_exists(&path) {
         return Err(format!("Session file not found: {}", jsonl_path));
     }
     // Artifacts are a Claude Code tool, and Codex files may be compressed anyway.
@@ -2877,13 +2966,17 @@ fn readable_output(text: String) -> String {
     if is_binary_output(&text) {
         format!("[Binary output of {} characters, not shown]", text.chars().count())
     } else {
-        text
+        text.replace('\0', "")
     }
 }
 
+/// Raw bytes, judged by how much of the text they are: a printed PNG is mostly NULs and
+/// replacement characters, while a long log with a stray NUL in it is still worth reading.
 fn is_binary_output(text: &str) -> bool {
+    let total = text.chars().count();
+    let nul_count = text.chars().filter(|character| *character == '\0').count();
     let replacement_count = text.chars().filter(|character| *character == '\u{fffd}').count();
-    text.contains('\0') || replacement_count * 100 > text.chars().count().max(800)
+    nul_count * 100 > total || replacement_count * 100 > total.max(800)
 }
 
 /// The preview inside a `<persisted-output>` wrapper, without the wrapper or its internal path.
@@ -2904,7 +2997,7 @@ struct ExportContext {
     /// Agent and workflow-run ids whose transcripts this file includes.
     included_agents: std::collections::HashSet<String>,
     transcript: PathBuf,
-    /// "Claude" or "Codex"; a subagent's own log says "Agent".
+    /// "Claude", "Codex" or "OpenCode"; a subagent's own log says "Agent".
     agent_label: &'static str,
     is_agent_log: bool,
     /// How many outputs the cap cut, so the file can say so.
@@ -2923,6 +3016,7 @@ impl ExportContext {
             included_agents: Default::default(),
             agent_label: match (is_agent_log, is_codex) {
                 (true, _) => "Agent",
+                (false, true) if codex::opencode::is_session(&transcript) => "OpenCode",
                 (false, true) => "Codex",
                 (false, false) => "Claude",
             },
@@ -2936,6 +3030,7 @@ impl ExportContext {
         if is_binary_output(text) {
             return format!("[Binary output of {} characters, not exported]", text.chars().count());
         }
+        let text = &text.replace('\0', "");
         let total = text.chars().count();
         if total <= EXPORT_OUTPUT_LIMIT {
             return text.to_string();
@@ -3354,7 +3449,7 @@ fn subagents_in(
 #[tauri::command(async)]
 pub fn list_subagents(jsonl_path: String) -> Result<Vec<SubagentInfo>, String> {
     let path = PathBuf::from(&jsonl_path);
-    if !path.exists() {
+    if !transcript_exists(&path) {
         return Err(format!("Session file not found: {}", jsonl_path));
     }
     if codex::is_codex_path(&path) {
@@ -3440,7 +3535,7 @@ pub fn get_session_messages(jsonl_path: String) -> Result<Vec<ConversationMessag
 
 fn parse_transcript(jsonl_path: &str, include_sidechain: bool) -> Result<Vec<ConversationMessage>, String> {
     let path = PathBuf::from(jsonl_path);
-    if !path.exists() {
+    if !transcript_exists(&path) {
         return Err(format!("Session file not found: {}", jsonl_path));
     }
     if codex::is_codex_path(&path) {
@@ -3838,8 +3933,10 @@ impl<'a> TranscriptParser<'a> {
             }
             return;
         }
+        // A background task's notification asks for a reply of its own: Esc right after one
+        // stopped that reply, not one written before the card.
         let interrupted_reply = self.messages.iter().rposition(|message| {
-            message.role == "assistant" || message.role == "shell" || (message.role == "user" && !message.mid_turn)
+            message.role == "assistant" || message.role == "shell" || message.role == "agent-notification" || (message.role == "user" && !message.mid_turn)
         });
         match interrupted_reply {
             Some(index) if self.messages[index].role == "assistant" => self.messages[index].interrupted = true,
@@ -6028,6 +6125,18 @@ mod tests {
     }
 
     #[test]
+    fn a_snippet_starts_and_ends_on_whole_words() {
+        let text = format!("{} the needle sits here {}", "lorem ipsum dolor ".repeat(10), "tail words ".repeat(40));
+        let snippet = match_snippet(&text, &["needle"]);
+        assert!(snippet.starts_with('…') && snippet.ends_with('…'), "got {snippet}");
+        let inner = snippet.trim_matches('…');
+        let words: Vec<&str> = text.split_whitespace().collect();
+        assert!(inner.split_whitespace().all(|word| words.contains(&word)), "a word was cut: {snippet}");
+        assert!(inner.contains("the needle sits here"));
+        assert_eq!(match_snippet("short needle text", &["needle"]), "short needle text");
+    }
+
+    #[test]
     fn match_snippet_centers_on_the_match_in_non_ascii_text() {
         let text = format!("{} needle — café", "é".repeat(300));
         let snippet = match_snippet(&text, &["needle"]);
@@ -6374,6 +6483,9 @@ mod tests {
     fn binary_tool_output_is_described_rather_than_shown() {
         assert!(readable_output("\u{89}PNG\0\0data".to_string()).starts_with("[Binary output of"));
         assert_eq!(readable_output("plain text".to_string()), "plain text");
+        let log_with_a_stray_nul = format!("{}chrome: \"\0: 1\"\n{}", "page loaded\n".repeat(400), "done\n".repeat(400));
+        let shown = readable_output(log_with_a_stray_nul);
+        assert!(!shown.starts_with("[Binary output of") && shown.contains("chrome: \": 1\"") && !shown.contains('\0'), "a long log keeps its text");
     }
 
     #[test]
@@ -6687,6 +6799,12 @@ mod tests {
         let before_reply = parse_lines("interrupt_early", &[reply, prompt, marker]);
         assert!(!before_reply[0].interrupted, "the earlier, finished reply isn't the one stopped");
         assert_eq!(before_reply[2].event.as_ref().unwrap().kind, "notice");
+
+        let notification = r#"{"type":"user","timestamp":"t","message":{"content":"<task-notification><task-id>b1</task-id><summary>Background command finished</summary></task-notification>"}}"#;
+        let after_notification = parse_lines("interrupt_notification", &[reply, notification, marker]);
+        assert!(!after_notification[0].interrupted, "the reply before the card had already finished");
+        assert_eq!(after_notification[1].role, "agent-notification");
+        assert_eq!(after_notification[2].event.as_ref().unwrap().kind, "notice", "the Esc that stopped the card's reply shows");
     }
 
     #[test]
@@ -6972,6 +7090,7 @@ mod tests {
             git_branch: None,
             forked_from_session_id: None,
             jsonl_path: path.to_string(),
+            chatgpt_url: None,
         };
         let kept = without_duplicates(vec![session("a", "/one/a.jsonl", "new"), session("a", "/two/a.jsonl", "old"), session("b", "/one/a.jsonl", "old")]);
         assert_eq!(kept.len(), 1);

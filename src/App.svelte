@@ -9,6 +9,7 @@
     ConversationMessage,
     GlobalSearchResult,
     Bookmark,
+    ChatgptStatus,
   } from "./lib/types";
   import Sidebar, { type Scope } from "./lib/Sidebar.svelte";
   import SessionList from "./lib/SessionList.svelte";
@@ -47,6 +48,13 @@
   let navigation = $state(0);
   let messageError = $state("");
   let readProblems: string[] = $state([]);
+  let chatgptStatus = $state<ChatgptStatus | null>(null);
+  // The first fetch of threads stored in ChatGPT can take minutes; say so while it runs.
+  let fetchNotice = $derived(
+    chatgptStatus?.enabled && chatgptStatus.known > chatgptStatus.saved
+      ? `Fetching your ChatGPT threads: ${chatgptStatus.saved} of ${chatgptStatus.known} saved.`
+      : ""
+  );
   let missingArchiveFolders = $state(new Set<string>());
 
   let archivedSessionIds = $derived(new Set(archivedSessions.map((session) => session.session_id)));
@@ -191,6 +199,7 @@
       initialLoading = false;
       liveProjects = await invoke<ProjectInfo[]>("get_projects");
       readProblems = (await invoke<string[]>("get_read_problems")) ?? [];
+      chatgptStatus = await invoke<ChatgptStatus>("get_chatgpt_status").catch(() => null);
       loadError = "";
     } catch (loadFailure) {
       console.error("Failed to load sessions:", loadFailure);
@@ -644,6 +653,7 @@
     {projectCounts}
     loading={projectsLoading}
     savedCount={archivedSessionIds.size + bookmarks.length}
+    savedDetail={`${archivedSessionIds.size} saved session${archivedSessionIds.size === 1 ? "" : "s"} and ${bookmarks.length} bookmarked message${bookmarks.length === 1 ? "" : "s"}`}
     bind:searchQuery
     onScope={(nextScope) => {
       scope = nextScope;
@@ -675,6 +685,7 @@
     {bookmarks}
     {toolFilter}
     problems={readProblems}
+    notice={fetchNotice}
     onClearToolFilter={() => (toolFilter = "all")}
     onSelect={(session) => selectSession(session)}
     onOpenResult={openSearchResult}
@@ -841,7 +852,7 @@
     height: 30px;
     background: none;
     border: none;
-    border-radius: 7px;
+    border-radius: 6px;
     color: var(--text-secondary);
     cursor: pointer;
   }
@@ -932,7 +943,7 @@
     padding: 8px 10px 8px 14px;
     background: var(--bg-elevated);
     border: 1px solid var(--accent);
-    border-radius: 10px;
+    border-radius: 8px;
     box-shadow: 0 10px 40px rgba(0, 0, 0, 0.3);
     color: var(--text-primary);
     font-size: 13px;
