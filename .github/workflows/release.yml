@@ -9,7 +9,8 @@ jobs:
   build-and-release:
     permissions:
       contents: write
-    runs-on: macos-latest
+    # Intel, because the Apple-chip machines behind macos-latest can have no capacity for hours.
+    runs-on: macos-26-intel
 
     steps:
       - name: Checkout repository
@@ -67,7 +68,7 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
           tagName: v__VERSION__
-          releaseName: 'Evertusk v__VERSION__'
+          releaseName: 'Catlog v__VERSION__'
           releaseBody: 'See the assets below to download and install this version.'
           # Published straight away: a draft release leaves the website's download link
           # 404ing until someone clicks Publish, which is how v1.1.0 went missing.
