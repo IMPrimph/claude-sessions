@@ -34,7 +34,7 @@ import { GITHUB_URL } from '../site'
   <p>It checks GitHub for a newer version, and links you click open in your browser. If the ChatGPT desktop app is signed in, Catlog asks chatgpt.com for your threads stored there, using that saved sign-in, and only for threads that changed since it last saved them. It never renews the sign-in, and it sends nothing but those requests. You can turn this off in Settings. There's no analytics or telemetry in the app. The <a href={GITHUB_URL}>source code</a> is public, so you can check this yourself.</p>
 
   <h2>What this website collects</h2>
-  <p>The site uses Vercel Web Analytics, which is cookieless and counts page visits without personal data. Fonts are served from this site, so visiting doesn't contact Google. The demo runs entirely in your browser on made-up sessions, and doesn't read your files.</p>
+  <p>The site has no analytics. Cloudflare hosts it, so Cloudflare handles the page requests. Fonts are served from this site, so visiting doesn't contact Google. The demo runs entirely in your browser on made-up sessions, and doesn't read your files.</p>
 
   <h2>Questions</h2>
   <p>Open an issue on <a href={`${GITHUB_URL}/issues`}>GitHub</a>.</p>

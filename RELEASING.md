@@ -12,8 +12,9 @@ publishes the GitHub Release. You do not build the `.dmg` locally.
 # 3. commit to main, tag, push tag -> CI builds & publishes
 git commit -am "release: vX.Y.Z — <summary>"
 git tag -a vX.Y.Z -m "Catlog vX.Y.Z"
+git push origin main
 git push origin vX.Y.Z          # <-- this is what triggers the release build
-git push origin main            # once the release is published: this updates the website
+# 4. once the release is published, deploy the website (below)
 ```
 
 ## Versioning
@@ -81,8 +82,8 @@ real — `$state(null)` narrowed the variable type — and are fixed with `$stat
 git add -A
 git commit -m "release: vX.Y.Z — <one-line summary>"
 git tag -a vX.Y.Z -m "Catlog vX.Y.Z"
+git push origin main            # first: see Lessons
 git push origin vX.Y.Z          # triggers .github/workflows/release.yml
-git push origin main            # after it publishes, so the site's download link works
 ```
 
 Commit trailer (per this account's attribution rule):
@@ -90,7 +91,7 @@ Commit trailer (per this account's attribution rule):
 
 ## What the CI does (`release.yml`)
 
-Triggered by any tag matching `v*`. On `macos-latest`:
+Triggered by any tag matching `v*`. On `macos-26-intel`:
 
 - Builds with `tauri-apps/tauri-action@v0`, target **`universal-apple-darwin`**
   (one app for Apple Silicon + Intel).
@@ -112,16 +113,20 @@ gh run list -R IMPrimph/claude-sessions --workflow=release.yml --limit 1
 gh release view vX.Y.Z -R IMPrimph/claude-sessions --json isDraft,assets
 ```
 
-Build takes ~4–6 min.
+Build takes ~30–35 min on the Intel machine.
 
 ## After it publishes
 
 - **Auto-update:** existing installs pull `latest.json` and update to the new
   version. No action needed.
-- **Website:** the `main` push auto-redeploys the site on Vercel
-  (`claude-sessions-blond.vercel.app`); the download button now points at
-  `vX.Y.Z/Catlog_X.Y.Z_universal.dmg`. That asset only exists once the
-  release is published — the link 404s until then.
+- **Deploy the website:** Cloudflare Pages (`getcatlog.pages.dev`) doesn't watch GitHub, so
+  deploy it by hand once the release is published. The download button points at
+  `vX.Y.Z/Catlog_X.Y.Z_universal.dmg`, which 404s before then. The old
+  `claude-sessions-blond.vercel.app` only redirects there.
+
+  ```bash
+  ( cd website && npm run build && npm run check:seo && npx wrangler pages deploy dist --project-name getcatlog --branch main )
+  ```
 - **Install stats:** a scheduled workflow (`track-downloads.yml`) commits daily
   `stats/downloads.jsonl` snapshots (`[skip ci]`).
 
@@ -133,9 +138,8 @@ Build takes ~4–6 min.
   do-over.)
 - **Grep for the old version across _all_ file types**, not just json/toml — a
   hardcoded version once hid in a `.svelte` file and reached a public build.
-- **Push `main` last**, once the release is published. It redeploys the website, whose
-  download link 404s until the release's file exists. Rebase on `origin/main` before
-  tagging, so the tagged commit is the one that lands on the branch.
+- **Push `main` before the tag.** If the tag carries a workflow file that `main` doesn't have,
+  GitHub builds the app and then refuses to create the release (v1.5.0 lost 34 minutes to it).
 - **Env / auth:** the remote is `github-personal:IMPrimph/claude-sessions`
   (SSH host alias); `gh` is authed as `vishnu-10x`. Push uses the SSH key, `gh`
   uses its own token — both already set up on this machine.

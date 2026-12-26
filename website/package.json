@@ -16,7 +16,6 @@
     "@fontsource-variable/bricolage-grotesque": "^6.0.0",
     "@fontsource-variable/instrument-sans": "^6.0.0",
     "@fontsource-variable/jetbrains-mono": "^6.0.0",
-    "@vercel/analytics": "^2.0.1",
     "astro": "^6.1.3"
   }
 }

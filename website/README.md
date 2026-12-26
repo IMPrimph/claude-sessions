@@ -1,6 +1,6 @@
 # Catlog website
 
-The landing page: one Astro page (`src/pages/index.astro`) with plain CSS (`src/styles/global.css`), deployed to Vercel on every push to `main`.
+The landing page: one Astro page (`src/pages/index.astro`) with plain CSS (`src/styles/global.css`), hosted on Cloudflare Pages at https://getcatlog.pages.dev. Pushing doesn't deploy it: see "Deploy the website" in `RELEASING.md`.
 
 ```sh
 npm install

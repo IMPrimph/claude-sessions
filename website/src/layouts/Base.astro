@@ -1,6 +1,5 @@
 ---
 import '../styles/global.css'
-import Analytics from '@vercel/analytics/astro'
 import Mark from '../art/mark.svg'
 import { COFFEE_URL, GITHUB_URL, OG_IMAGE, SITE, VERSION } from '../site'
 
@@ -49,9 +48,6 @@ const canonical = SITE + path
     <meta name="twitter:image:alt" content={ogImageAlt} />
 
     <script type="application/ld+json" set:html={JSON.stringify(structuredData)} />
-
-    <!-- Vercel Web Analytics: cookieless, no personal data. -->
-    <Analytics />
   </head>
   <body>
     <slot name="lamp" />

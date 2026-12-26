@@ -1,13 +1,13 @@
 # Catlog SEO
 
-What's already in the site, and what can only happen once there's a domain. `npm run build && npm run check:seo` catches the mistakes that fail silently: broken links, wrong canonicals, a noindex on a real page, invalid structured data.
+What's already in the site, and what's left to do outside it. `npm run build && npm run check:seo` catches the mistakes that fail silently: broken links, wrong canonicals, a noindex on a real page, invalid structured data.
 
-## When you buy the domain
+## The address
 
-The plan is a free `pages.dev` address. `catlog.pages.dev` is taken; `getcatlog`, `catlogapp` and `usecatlog` were free on 26 December 2026.
+The site moved to `getcatlog.pages.dev` on 26 December 2026. Steps 1 and 2 are done.
 
 1. Change `site` in `astro.config.mjs`. Canonicals, the sitemap, robots.txt, llms.txt and structured data all follow it.
-2. In Vercel, add the domain and redirect `claude-sessions-blond.vercel.app` to it with a 301, so the old address passes on what it has earned.
+2. `vercel.json` redirects `claude-sessions-blond.vercel.app` permanently, so the old address passes on what it has earned. Keep that Vercel project.
 3. Update the repo's homepage on GitHub, and any link in `README.md` and `LAUNCH.md`.
 4. Verify the domain in Google Search Console and Bing Webmaster Tools, and submit `/sitemap.xml` to both. Bing matters beyond Bing: it feeds Copilot.
 5. Check the home page in Google's Rich Results Test and PageSpeed Insights, on the live URL.
