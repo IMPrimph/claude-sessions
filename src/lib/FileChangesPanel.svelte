@@ -16,11 +16,11 @@
     return change.edits.filter((edit) => edit.failed).length;
   }
 
-  let editedFiles = $derived(changes.filter((change) => change.edit_count > 0));
-  // edit_count also counts edits that were rejected, which changed nothing.
+  // A file whose every edit was rejected still belongs here, marked "Not applied".
+  let editedFiles = $derived(changes.filter((change) => change.edits.length > 0));
   let failedEdits = $derived(editedFiles.reduce((sum, change) => sum + failedCount(change), 0));
-  let totalEdits = $derived(editedFiles.reduce((sum, change) => sum + change.edit_count, 0) - failedEdits);
-  let changedFileCount = $derived(editedFiles.filter((change) => failedCount(change) < change.edits.length).length);
+  let totalEdits = $derived(editedFiles.reduce((sum, change) => sum + change.edit_count, 0));
+  let changedFileCount = $derived(editedFiles.filter((change) => change.edit_count > 0).length);
   let readOnlyCount = $derived(changes.length - editedFiles.length);
 
   // With nothing edited, the files that were read are the whole story.
@@ -234,16 +234,8 @@
     <header class="changes-header">
       <div class="changes-summary">
         {#if changedFileCount === 0}
-          No files edited
-        {:else}
-          {changedFileCount} {changedFileCount === 1 ? "file" : "files"} edited &middot; {totalEdits} {totalEdits === 1 ? "edit" : "edits"}
-        {/if}
-        {#if failedEdits > 0}
-          &middot; {failedEdits} not applied
-        {/if}
-        {#if readOnlyCount > 0}
-          &middot; {readOnlyCount} {readOnlyCount === 1 ? "file" : "files"} only read
-        {/if}
+          No files edited{:else}
+          {changedFileCount} {changedFileCount === 1 ? "file" : "files"} edited, {totalEdits} {totalEdits === 1 ? "edit" : "edits"}{/if}{#if failedEdits > 0}, {failedEdits} not applied{/if}{#if readOnlyCount > 0}, {readOnlyCount} {readOnlyCount === 1 ? "file" : "files"} only read{/if}
       </div>
       {#if editedFiles.length > 0 && readOnlyCount > 0}
         <div class="filter-row">
@@ -293,6 +285,7 @@
                 <span class="edit-failed">{failedCount(change) === change.edits.length ? "Not applied" : `${failedCount(change)} not applied`}</span>
               {/if}
               {#if fileCounts.added > 0 || fileCounts.removed > 0}
+                <span class="balance" aria-hidden="true"><i class="grew" style:flex-grow={fileCounts.added}></i><i class="shrank" style:flex-grow={fileCounts.removed}></i></span>
                 <span class="diff-stat"><span class="stat-added">+{fileCounts.added}</span> <span class="stat-removed">{GUTTER.del}{fileCounts.removed}</span></span>
               {/if}
               {#if change.edit_count > 0}
@@ -386,44 +379,33 @@
   }
 
   .changes-header {
-    padding: 12px 24px;
-    border-bottom: 1px solid var(--border);
-    background: var(--bg-panel);
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px 16px;
+    padding: 6px 24px;
     flex-shrink: 0;
   }
 
   .changes-summary {
-    font-size: 12px;
-    color: var(--text-muted);
-  }
-
-  .filter-row {
-    margin-top: 10px;
+    font-size: 13.5px;
+    color: var(--text-secondary);
   }
 
   .filter-chip {
     background: transparent;
-    border: 1px solid var(--border);
-    color: var(--text-muted);
-    font-size: 12px;
-    font-weight: 500;
-    padding: 3px 9px;
-    border-radius: 5px;
-    min-height: 24px;
-    cursor: pointer;
-    transition: all 0.12s;
-  }
-
-  .filter-chip:hover {
+    border: none;
     color: var(--text-secondary);
-    border-color: var(--border-strong);
+    font: 500 12.5px var(--font-text);
+    padding: 0 10px;
+    border-radius: 99px;
+    min-height: 28px;
+    cursor: pointer;
   }
 
-  .filter-chip.filter-active {
-    background: var(--bg-selected);
-    color: var(--text-primary);
-    border-color: var(--border-strong);
-  }
+  .filter-chip:hover { background: var(--bg-hover); }
+  .filter-chip.filter-active { background: var(--strong); color: var(--onstrong); }
 
   .changes-scroll {
     flex: 1;
@@ -440,10 +422,26 @@
 
   .file-block {
     margin-bottom: 6px;
-    border: 1px solid var(--bg-elevated);
-    border-radius: 8px;
-    background: var(--bg-app);
+    border: 1px solid var(--border);
+    border-radius: 11px;
+    background: var(--code-bg);
     overflow: hidden;
+    /* Code keeps its dark surface in every theme, so everything on it does too. */
+    --bg-panel: var(--code-header-bg);
+    --bg-elevated: #2a211a;
+    --bg-selected: #2a211a;
+    --bg-hover: #2a211a;
+    --border: var(--code-border);
+    --border-strong: #513f34;
+    --text-primary: var(--code-text);
+    --text-secondary: var(--code-text);
+    --text-muted: var(--code-muted);
+    --text-faint: var(--code-muted);
+    --ok: var(--code-add);
+    --ok-soft: var(--code-add-bg);
+    --danger: var(--code-del);
+    --danger-soft: var(--code-del-bg);
+    color: var(--code-text);
   }
 
   .file-block-open {
@@ -500,7 +498,7 @@
   .file-path {
     flex: 1;
     min-width: 0;
-    font-family: "SF Mono", "Fira Code", monospace;
+    font-family: var(--font-code);
     font-size: 12px;
     color: var(--text-primary);
     overflow: hidden;
@@ -516,7 +514,7 @@
   }
 
   .badge {
-    font-family: "SF Mono", "Fira Code", monospace;
+    font-family: var(--font-code);
     font-size: 12px;
     font-weight: 600;
     padding: 2px 7px;
@@ -533,8 +531,19 @@
     color: var(--text-secondary);
   }
 
+  .balance {
+    display: flex;
+    gap: 2px;
+    width: 64px;
+    height: 7px;
+  }
+
+  .balance i { flex-basis: 0; border-radius: 2px; }
+  .grew { background: #6fae7b; }
+  .shrank { background: #e27a66; }
+
   .diff-stat {
-    font-family: "SF Mono", "Fira Code", monospace;
+    font-family: var(--font-code);
     font-size: 12px;
     white-space: nowrap;
   }
@@ -592,7 +601,7 @@
   }
 
   .edit-action {
-    font-family: "SF Mono", "Fira Code", monospace;
+    font-family: var(--font-code);
     font-weight: 600;
     padding: 2px 7px;
     border-radius: 4px;
@@ -612,7 +621,7 @@
   .edit-index {
     font-size: 12px;
     color: var(--text-faint);
-    font-family: "SF Mono", "Fira Code", monospace;
+    font-family: var(--font-code);
   }
 
   .edit-time {
@@ -633,7 +642,7 @@
     padding: 6px 0;
     background: var(--bg-panel);
     border: 1px solid var(--border);
-    font-family: "SF Mono", "Fira Code", monospace;
+    font-family: var(--font-code);
     font-size: 12px;
     line-height: 1.5;
   }

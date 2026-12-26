@@ -20,11 +20,11 @@ fn main() {
     let projects = commands::get_projects().expect("list projects");
     std::fs::write(format!("{output_dir}/_projects.json"), json!(projects).to_string()).expect("write projects");
     for transcript in arguments {
-        let session_id = Path::new(&transcript)
-            .file_stem()
-            .expect("transcript has a file name")
-            .to_string_lossy()
-            .to_string();
+        // An OpenCode session is `<database>#<id>`; the others are a file each.
+        let session_id = match transcript.rsplit_once("opencode.db#") {
+            Some((_, id)) => id.to_string(),
+            None => Path::new(&transcript).file_stem().expect("transcript has a file name").to_string_lossy().to_string(),
+        };
         let subagents = commands::list_subagents(transcript.clone()).expect("list subagents");
         let subagent_transcripts: Vec<_> = subagents
             .iter()

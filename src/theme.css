@@ -1,137 +1,296 @@
-/* Theme tokens. Dark is the default: this sits beside an editor, often at night. Amber is
-   reserved for "look here" (selection, running, saved) and red for failure, so colour
-   always means something. Code blocks keep a dark surface in every theme. */
-:root {
-  color-scheme: dark;
-  --bg-app: #0c0c0d;
-  --bg-sidebar: #111112;
-  --bg-panel: #111112;
-  --bg-elevated: #1b1b1d;
-  --bg-hover: #1f1f22;
-  --bg-selected: #242427;
-  --border: #252528;
-  --border-strong: #38383c;
-  --text-primary: #ededee;
-  --text-secondary: #bcbcc2;
-  --text-muted: #94949b;
-  --text-faint: #8d8d94;
-  --accent: #f59e0b;
-  --accent-hover: #fbbf24;
-  --accent-bright: #fcd34d;
-  --accent-text: #fbbf24;
-  --accent-soft: rgba(245, 158, 11, 0.13);
-  --tool-claude: #e08a6a;
-  --tool-codex: #8f93ff;
-  --tool-opencode: #5ec8b8;
-  --on-accent: #1a1000;
-  --accent-border: rgba(245, 158, 11, 0.45);
-  --danger: #f87171;
-  --danger-soft: rgba(248, 113, 113, 0.11);
-  --danger-border: rgba(248, 113, 113, 0.4);
-  --ok: #4ade80;
-  --ok-soft: rgba(74, 222, 128, 0.11);
-  --ok-border: rgba(74, 222, 128, 0.4);
-  --teal-text: #2dd4bf;
-  --inline-code-bg: #242427;
-  --inline-code-text: #d3b3f5;
-  --interject-bg: #241f16;
-  --bubble-user: #2a2a2f;
-  --overlay-scrim: rgba(0, 0, 0, 0.62);
-  /* constant across all themes */
-  --mark-bg: #f59e0b;
-  --mark-text: #1a1000;
-  --code-bg: #18181a;
-  --code-header-bg: #222225;
-  --code-text: #d4d4d8;
-  --code-muted: #9a9aa1;
-  --code-border: rgba(255, 255, 255, 0.15);
-  --code-hover: rgba(255, 255, 255, 0.06);
-  --code-danger: #fca5a5;
-  --syn-keyword: #c792ea;
-  --syn-string: #c3e88d;
-  --syn-comment: #8fa3ad;
+/* A library at night. The room is true black (or paper, by day) and the colour is in the
+   objects: a session is a cloth-bound book, and its cloth says which tool wrote it. Amber is the
+   lamp, so it marks what's lit or yours: the main button, where you are, your prompts, bookmarks
+   and saved sessions. Green worked and red failed. Code keeps a dark surface in every theme. */
+
+@font-face {
+  font-family: "Bricolage Grotesque";
+  font-weight: 200 800;
+  font-display: block;
+  src: url("@fontsource-variable/bricolage-grotesque/files/bricolage-grotesque-latin-opsz-normal.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
 }
 
-html[data-theme="light"] {
+@font-face {
+  font-family: "Bricolage Grotesque";
+  font-weight: 200 800;
+  font-display: block;
+  src: url("@fontsource-variable/bricolage-grotesque/files/bricolage-grotesque-latin-ext-opsz-normal.woff2") format("woff2");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+1E00-1E9F, U+1EF2-1EFF, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+
+@font-face {
+  font-family: "Instrument Sans";
+  font-weight: 400 700;
+  font-display: block;
+  src: url("@fontsource-variable/instrument-sans/files/instrument-sans-latin-wght-normal.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+@font-face {
+  font-family: "Instrument Sans";
+  font-weight: 400 700;
+  font-display: block;
+  src: url("@fontsource-variable/instrument-sans/files/instrument-sans-latin-ext-wght-normal.woff2") format("woff2");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+1E00-1E9F, U+1EF2-1EFF, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+
+@font-face {
+  font-family: "JetBrains Mono";
+  font-weight: 100 800;
+  font-display: block;
+  src: url("@fontsource-variable/jetbrains-mono/files/jetbrains-mono-latin-wght-normal.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+@font-face {
+  font-family: "JetBrains Mono";
+  font-weight: 100 800;
+  font-display: block;
+  src: url("@fontsource-variable/jetbrains-mono/files/jetbrains-mono-latin-ext-wght-normal.woff2") format("woff2");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+1E00-1E9F, U+1EF2-1EFF, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+
+:root {
+  color-scheme: dark;
+  --font-text: "Instrument Sans", -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-display: "Bricolage Grotesque", "Instrument Sans", -apple-system, sans-serif;
+  --font-code: "JetBrains Mono", ui-monospace, Menlo, monospace;
+  --rail: #000000;
+  --ground: #000000;
+  --strong: #f0b647;
+  --strong-hover: #ffd983;
+  --onstrong: #1c1202;
+  --focus: #f0b647;
+  --glow: #7d5714;
+  --mint: #6fae7b;
+  --red: #f08a78;
+  --wood: #7a4d2a;
+  --wood-dark: #472a14;
+  --lamplight: rgba(255, 183, 82, 0.2);
+  --case: rgba(255, 170, 70, 0.13);
+  --bg-app: #000000;
+  --bg-sidebar: #17110e;
+  --bg-panel: #17110e;
+  --bg-elevated: #2a1f19;
+  --bg-hover: #211813;
+  --bg-selected: #2a1f19;
+  --border: #2d221c;
+  --border-strong: #513f34;
+  --text-primary: #fbf3e4;
+  --text-secondary: #d3c8b6;
+  --text-muted: #a39785;
+  --text-faint: #a39785;
+  --accent: #f0b647;
+  --accent-hover: #ffd983;
+  --accent-bright: #ffd983;
+  --accent-text: #f5c362;
+  --accent-soft: #33240c;
+  --on-accent: #1c1202;
+  --accent-border: rgba(240, 182, 71, 0.45);
+  --tool-claude: #f0946a;
+  --tool-codex: #a9b3f7;
+  --tool-opencode: #f09dbf;
+  --tool-chatgpt: #74d2c4;
+  --danger: #f08a78;
+  --danger-soft: #331510;
+  --danger-border: rgba(240, 138, 120, 0.4);
+  --ok: #8fd09b;
+  --ok-soft: rgba(111, 174, 123, 0.15);
+  --ok-border: rgba(143, 208, 155, 0.4);
+  --teal-text: #74d2c4;
+  --inline-code-bg: #2a1f19;
+  --inline-code-text: #f3d3ae;
+  --interject-bg: #33240c;
+  --bubble-user: #33210f;
+  --overlay-scrim: rgba(0, 0, 0, 0.72);
+  /* constant across all themes */
+  --mark-bg: #f0b647;
+  --mark-text: #1c1202;
+  --code-bg: #0d0a07;
+  --code-header-bg: #1b1610;
+  --code-text: #e6dccb;
+  --code-muted: #9b8f7d;
+  --code-border: #2d221c;
+  --code-hover: rgba(255, 243, 222, 0.06);
+  --code-danger: #f39c8b;
+  --code-add: #8fd09b;
+  --code-del: #f39c8b;
+  --code-add-bg: rgba(111, 174, 123, 0.15);
+  --code-del-bg: rgba(240, 120, 100, 0.15);
+  --syn-keyword: #f0946a;
+  --syn-string: #8fd09b;
+  --syn-comment: #9b8f7d;
+}
+
+html:is([data-theme="light"], [data-theme="bright"]) {
   color-scheme: light;
-  --bg-app: #f4f4f5;
-  --bg-sidebar: #ebebed;
+  --rail: #f2f0ec;
+  --ground: #fcfbf9;
+  --strong: #1c150d;
+  --strong-hover: #4a4136;
+  --onstrong: #ffffff;
+  --focus: #b8780f;
+  --glow: #ffdb8a;
+  --mint: #4f9661;
+  --red: #b03a28;
+  --wood: #c69260;
+  --wood-dark: #a06f40;
+  --lamplight: rgba(255, 190, 80, 0.3);
+  --case: rgba(240, 190, 110, 0.2);
+  --bg-app: #fcfbf9;
+  --bg-sidebar: #f4f1eb;
   --bg-panel: #ffffff;
-  --bg-elevated: #ffffff;
-  --bg-hover: #e6e6e9;
-  --bg-selected: #dddde1;
-  --border: #dfdfe3;
-  --border-strong: #c6c6cc;
-  --text-primary: #18181b;
-  --text-secondary: #4a4a52;
-  --text-muted: #606068;
-  --text-faint: #606068;
-  --accent: #b45f00;
-  --accent-hover: #954e00;
-  --accent-bright: #954e00;
-  --accent-text: #8a4800;
-  --accent-soft: rgba(180, 95, 0, 0.12);
-  --tool-claude: #b4532f;
-  --tool-codex: #4c4fd6;
-  --tool-opencode: #0f766e;
-  --on-accent: #ffffff;
-  --accent-border: rgba(180, 95, 0, 0.45);
-  --danger: #b91c1c;
-  --danger-soft: rgba(185, 28, 28, 0.08);
-  --danger-border: rgba(185, 28, 28, 0.35);
-  --ok: #116a32;
-  --ok-soft: rgba(21, 128, 61, 0.1);
-  --ok-border: rgba(21, 128, 61, 0.4);
-  --teal-text: #0d6b62;
-  --inline-code-bg: #e4e4e8;
-  --inline-code-text: #5b21b6;
-  --interject-bg: #fff7e6;
-  --bubble-user: #e1e1e7;
+  --bg-elevated: #e9e5de;
+  --bg-hover: #efece6;
+  --bg-selected: #e9e5de;
+  --border: #e4dfd6;
+  --border-strong: #cbc3b6;
+  --text-primary: #1c150d;
+  --text-secondary: #4a4136;
+  --text-muted: #6b6154;
+  --text-faint: #6b6154;
+  --accent: #dd9a1f;
+  --accent-hover: #8a5200;
+  --accent-bright: #8a5200;
+  --accent-text: #7d5200;
+  --accent-soft: #fbe9c4;
+  --accent-border: rgba(184, 120, 15, 0.5);
+  --tool-claude: #a04420;
+  --tool-codex: #434d9b;
+  --tool-opencode: #8a3a5e;
+  --tool-chatgpt: #1a665d;
+  --danger: #b03a28;
+  --danger-soft: #fbe6e1;
+  --danger-border: rgba(176, 58, 40, 0.35);
+  --ok: #28693a;
+  --ok-soft: rgba(79, 150, 97, 0.14);
+  --ok-border: rgba(40, 105, 58, 0.4);
+  --teal-text: #1a665d;
+  --inline-code-bg: #efe9de;
+  --inline-code-text: #6b3a12;
+  --interject-bg: #fbe9c4;
+  --bubble-user: #fdf0d3;
+  --overlay-scrim: rgba(40, 28, 12, 0.45);
 }
 
 html[data-theme="bright"] {
-  color-scheme: light;
+  --rail: #ffffff;
+  --ground: #ffffff;
   --bg-app: #ffffff;
-  --bg-sidebar: #ffffff;
+  --bg-sidebar: #f7f5f1;
   --bg-panel: #ffffff;
-  --bg-elevated: #ffffff;
-  --bg-hover: #f0f0f0;
-  --bg-selected: #e8e8e8;
-  --border: #e2e2e2;
-  --border-strong: #bdbdbd;
   --text-primary: #000000;
-  --text-secondary: #333333;
-  --text-muted: #555555;
-  --text-faint: #656565;
-  --accent: #a85400;
-  --accent-hover: #8a4500;
-  --accent-bright: #8a4500;
-  --accent-text: #7a3d00;
-  --accent-soft: rgba(168, 84, 0, 0.11);
-  --tool-claude: #b4532f;
-  --tool-codex: #4c4fd6;
-  --tool-opencode: #0f766e;
-  --on-accent: #ffffff;
-  --accent-border: rgba(168, 84, 0, 0.45);
-  --danger: #b00020;
-  --danger-soft: rgba(176, 0, 32, 0.07);
-  --danger-border: rgba(176, 0, 32, 0.35);
-  --ok: #0f6b33;
-  --ok-soft: rgba(15, 107, 51, 0.09);
-  --ok-border: rgba(15, 107, 51, 0.4);
-  --teal-text: #0d6b62;
-  --inline-code-bg: #eeeef1;
-  --inline-code-text: #5b21b6;
-  --interject-bg: #fffbeb;
-  --bubble-user: #eaeaef;
+  --text-secondary: #2a241c;
+  --text-muted: #4d453a;
+  --text-faint: #4d453a;
 }
 
+/* ── Cloth ──
+   Three dyes per tool, so a shelf of one tool's sessions still looks like separate books.
+   tint: a selected row and the open session's header. low and mid: steps and replies in the
+   session strip. */
+.cloth-other { --cloth: #5b4a3d; --tint: #2a1f19; --low: #513f34; --mid: #7d6858; }
+html:is([data-theme="light"], [data-theme="bright"]) .cloth-other { --tint: #e9e5de; --low: #d6cec1; }
+
+.cloth-claude { --cloth: #a94a28; --tint: #57240f; --low: #854a33; --mid: #c06a42; }
+.cloth-claude.dye-1 { --cloth: #8f3b20; }
+.cloth-claude.dye-2 { --cloth: #ac562a; }
+html:is([data-theme="light"], [data-theme="bright"]) .cloth-claude { --tint: #f7dfd3; --low: #ecc9b8; }
+
+.cloth-codex { --cloth: #38428a; --tint: #20265a; --low: #424b8c; --mid: #6672c2; }
+.cloth-codex.dye-1 { --cloth: #2d3673; }
+.cloth-codex.dye-2 { --cloth: #414b95; }
+html:is([data-theme="light"], [data-theme="bright"]) .cloth-codex { --tint: #dfe2f7; --low: #c9cef0; }
+
+.cloth-opencode { --cloth: #8a3a5e; --tint: #4b1c32; --low: #7a4059; --mid: #b8638a; }
+.cloth-opencode.dye-1 { --cloth: #742f4e; }
+.cloth-opencode.dye-2 { --cloth: #98476c; }
+html:is([data-theme="light"], [data-theme="bright"]) .cloth-opencode { --tint: #f6dee8; --low: #e9c4d5; }
+
+.cloth-chatgpt { --cloth: #1d6f65; --tint: #0e3e38; --low: #2f665f; --mid: #3f998c; }
+.cloth-chatgpt.dye-1 { --cloth: #185c54; }
+.cloth-chatgpt.dye-2 { --cloth: #287a70; }
+html:is([data-theme="light"], [data-theme="bright"]) .cloth-chatgpt { --tint: #d5ece8; --low: #b7dcd6; }
+
+/* ── Shared pieces ── */
+
+/* Names and numbers. */
+.big {
+  font-family: var(--font-display);
+  font-weight: 800;
+  /* The wide cut at every size: left alone, the font narrows itself as it grows. */
+  font-variation-settings: "opsz" 14;
+  letter-spacing: -0.03em;
+  line-height: 1.1;
+}
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: 32px;
+  padding: 0 13px;
+  background: var(--bg-elevated);
+  border: none;
+  border-radius: 9px;
+  font: 600 13px var(--font-text);
+  white-space: nowrap;
+  color: var(--text-primary);
+  cursor: pointer;
+}
+
+.btn:hover:not(:disabled) { background: var(--border-strong); }
+.btn:disabled { opacity: 0.6; cursor: not-allowed; }
+.btn.main-action { background: var(--strong); color: var(--onstrong); }
+.btn.main-action:hover:not(:disabled) { background: var(--strong-hover); }
+
+.switch {
+  flex: none;
+  display: flex;
+  width: 46px;
+  height: 27px;
+  padding: 3px;
+  background: var(--border-strong);
+  border: none;
+  border-radius: 99px;
+  cursor: pointer;
+}
+
+.switch i {
+  width: 21px;
+  height: 21px;
+  border-radius: 50%;
+  background: #fff;
+  transition: transform 0.2s;
+}
+
+.switch[aria-checked="true"] { background: var(--accent); }
+.switch[aria-checked="true"] i { background: #241604; transform: translateX(19px); }
+
+/* A session as a small bound book, wherever it appears in a list. */
+.cover {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 27px;
+  height: 36px;
+  padding-left: 3px;
+  border-radius: 2px 4px 4px 2px;
+  background-color: var(--cloth);
+  background-image: linear-gradient(90deg, rgba(0, 0, 0, 0.38) 0 3px, rgba(255, 255, 255, 0.2) 3px 4px, transparent 4px);
+  color: #fff0d6;
+}
+
+.cover svg.tool-icon { color: inherit; }
+
 ::selection {
-  background: var(--accent-soft);
+  background: var(--glow);
 }
 
 :focus-visible {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--focus);
   outline-offset: 1px;
 }
 

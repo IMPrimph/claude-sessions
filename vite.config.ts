@@ -11,7 +11,7 @@ export default defineConfig(async ({ mode }) => ({
       name: "demo-page",
       transformIndexHtml: (html: string) =>
         mode === "demo"
-          ? html.replace(/<title>.*<\/title>/, "<title>Evertusk demo</title>").replace("</head>", '  <meta name="robots" content="noindex" />\n  </head>')
+          ? html.replace(/<title>.*<\/title>/, "<title>Catlog demo</title>").replace("</head>", '  <meta name="robots" content="noindex" />\n  </head>')
           : html,
     },
   ],

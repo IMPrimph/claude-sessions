@@ -467,6 +467,72 @@ fn session_info(path: &Path, meta: &CodexMeta, names: &HashMap<String, String>) 
     }
 }
 
+/// Helpers' transcripts sit in this folder beside a saved session's own.
+const COPIED_HELPERS: &str = "agents";
+
+fn rollouts_in(folder: &Path) -> Vec<PathBuf> {
+    fs::read_dir(folder)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| path.is_file() && is_codex_path(path))
+        .collect()
+}
+
+/// Copy a session into its archive folder: a Codex transcript with its helpers' transcripts,
+/// under their own names, or an OpenCode session as a small database.
+pub(super) fn save_copy(source: &Path, folder: &Path) -> Result<(), String> {
+    if opencode::is_session(source) {
+        return opencode::save_copy(source, folder);
+    }
+    if !source.is_file() {
+        return Err(format!("Session file not found: {}", source.display()));
+    }
+    let modified = |path: &Path| fs::metadata(path).and_then(|info| info.modified()).ok();
+    let copy = |from: &Path, to_folder: &Path| -> Result<(), String> {
+        let destination = to_folder.join(from.file_name().unwrap_or_default());
+        if destination.exists() && modified(&destination) >= modified(from) {
+            return Ok(());
+        }
+        copy_file_whole(from, &destination).map_err(|copy_error| format!("Couldn't copy {}: {}", from.display(), copy_error))
+    };
+    // A transcript only ever grows, so one with fewer prompts than the copy has been damaged.
+    let earlier = rollouts_in(folder);
+    let prompts = |path: &Path| cached_meta(path).filter(|meta| meta.has_session_meta).map(|meta| meta.prompts + meta.inherited_prompts);
+    if earlier.iter().filter_map(|path| prompts(path)).max() > prompts(source) {
+        return Ok(());
+    }
+    copy(source, folder)?;
+    // Codex compresses older transcripts, which gives the same session a second file name.
+    for outdated in earlier.iter().filter(|path| path.file_name() != source.file_name()) {
+        let _ = fs::remove_file(outdated);
+    }
+    let mut waiting = child_paths(source);
+    let mut helpers = Vec::new();
+    while let Some(helper) = waiting.pop() {
+        if !helpers.contains(&helper) {
+            waiting.extend(child_paths(&helper));
+            helpers.push(helper);
+        }
+    }
+    if helpers.is_empty() {
+        return Ok(());
+    }
+    let helpers_folder = folder.join(COPIED_HELPERS);
+    fs::create_dir_all(&helpers_folder).map_err(|create_error| format!("Cannot create archive dir: {}", create_error))?;
+    helpers.iter().try_for_each(|helper| copy(helper, &helpers_folder))
+}
+
+/// The session saved in an archive folder, if Codex or OpenCode wrote it.
+pub(super) fn saved_session(folder: &Path) -> Option<SessionInfo> {
+    if let Some(session) = opencode::saved_copy(folder) {
+        return Some(session);
+    }
+    let path = rollouts_in(folder).into_iter().next()?;
+    Some(session_info(&path, &cached_meta(&path)?, &HashMap::new()))
+}
+
 /// Runs `work` across a thread per core. Files are independent, and decompressing hundreds
 /// of them one at a time is what makes a search or a cold start feel slow.
 pub(super) fn in_parallel<Item: Sync, Output: Send>(items: &[Item], work: impl Fn(&Item) -> Option<Output> + Sync) -> Vec<Output> {
@@ -1910,7 +1976,7 @@ fn split_unified_diff(diff: &str) -> (Option<String>, Option<String>) {
 pub(super) fn file_changes(path: &Path) -> Result<Vec<FileChange>, String> {
     let meta = cached_meta(path).unwrap_or_default();
     let session = load_session(path)?;
-    let children = if opencode::is_session(path) { opencode::child_paths(path) } else { child_paths(&meta.id) };
+    let children = if opencode::is_session(path) { opencode::child_paths(path) } else { child_paths(path) };
     Ok(file_changes_across(&session, &children, &meta.cwd))
 }
 
@@ -1924,26 +1990,19 @@ fn file_changes_across(session: &CodexSession, children: &[PathBuf], cwd: &str) 
             collect_file_changes(&child_session, &mut buckets);
         }
     }
-    let mut changes: Vec<FileChange> = buckets
-        .into_iter()
-        .map(|(file_path, bucket)| FileChange {
-            display_path: build_display_path(cwd, &project_name, &file_path),
-            edit_count: bucket.edits.len() as u32,
-            read_count: bucket.read_count,
-            edits: bucket.edits,
-            path: file_path,
-        })
-        .collect();
-    changes.sort_by(|first, second| {
-        second.edit_count.cmp(&first.edit_count).then_with(|| first.display_path.cmp(&second.display_path))
-    });
-    changes
+    file_changes_from(buckets, cwd, &project_name)
 }
 
-fn child_paths(parent_id: &str) -> Vec<PathBuf> {
-    all_rollouts()
+/// Helpers a session started. A saved copy has its own beside it; anything else looks through
+/// every transcript Codex has.
+fn child_paths(parent: &Path) -> Vec<PathBuf> {
+    let parent_id = session_id_from_path(parent);
+    let folder = parent.parent().unwrap_or(Path::new(""));
+    let copied = if folder.ends_with(COPIED_HELPERS) { folder.to_path_buf() } else { folder.join(COPIED_HELPERS) };
+    let candidates = if copied.is_dir() { rollouts_in(&copied) } else { all_rollouts() };
+    candidates
         .into_iter()
-        .filter(|path| cached_meta(path).is_some_and(|meta| meta.parent_id.as_deref() == Some(parent_id)))
+        .filter(|path| cached_meta(path).is_some_and(|meta| meta.parent_id.as_deref() == Some(parent_id.as_str())))
         .collect()
 }
 
@@ -1951,8 +2010,7 @@ pub(super) fn subagents(path: &Path) -> Vec<SubagentInfo> {
     if opencode::is_session(path) {
         return opencode::subagents(path);
     }
-    let parent_id = session_id_from_path(path);
-    let mut children: Vec<SubagentInfo> = child_paths(&parent_id)
+    let mut children: Vec<SubagentInfo> = child_paths(path)
         .iter()
         .filter_map(|child| {
             let meta = cached_meta(child)?;
@@ -1992,7 +2050,7 @@ fn search_session(session: &SessionInfo, query_words: &[&str]) -> Option<GlobalS
     };
     let make_result = |matched_text: String, match_source: &str, timestamp: Option<String>| GlobalSearchResult {
         session_id: session.session_id.clone(),
-        tool: "codex".to_string(),
+        tool: session.shown_tool().to_string(),
         project_name: session.project_name.clone(),
         project_path: session.project_path.clone(),
         session_name: session_name.chars().take(120).collect(),
@@ -2031,9 +2089,13 @@ fn search_session(session: &SessionInfo, query_words: &[&str]) -> Option<GlobalS
     None
 }
 
-/// `is_stale`: a newer search has started, so stop rather than compete with it.
-pub(super) fn search(query_words: &[&str], is_stale: &(dyn Fn() -> bool + Sync)) -> Vec<GlobalSearchResult> {
-    in_parallel(&sessions(), |session| if is_stale() { None } else { search_session(session, query_words) })
+/// `archived`: saved copies, searched when Codex no longer has the session. `is_stale`: a newer
+/// search has started, so stop rather than compete with it.
+pub(super) fn search(query_words: &[&str], archived: &[SessionInfo], is_stale: &(dyn Fn() -> bool + Sync)) -> Vec<GlobalSearchResult> {
+    let mut searched = sessions();
+    let live_ids: HashSet<String> = searched.iter().map(|session| session.session_id.clone()).collect();
+    searched.extend(archived.iter().filter(|session| session.tool == "codex" && !live_ids.contains(&session.session_id)).cloned());
+    in_parallel(&searched, |session| if is_stale() { None } else { search_session(session, query_words) })
 }
 
 #[cfg(test)]
@@ -2268,6 +2330,8 @@ Output:
         assert_eq!(find("/work/app/src/a.rs").edits[0].old_string.as_deref(), Some("old"));
         assert_eq!(find("/work/app/gone.txt").edits[0].action, "delete");
         assert!(find("/work/app/never.rs").edits[0].failed, "kept, and marked as not applied");
+        assert_eq!(find("/work/app/never.rs").edit_count, 0, "only what was applied counts");
+        assert_eq!(find("/work/app/src/a.rs").edit_count, 1);
         assert!(!find("/work/app/new.txt").edits[0].failed);
     }
 
@@ -2352,6 +2416,32 @@ Output:
         assert!(meta.is_subagent);
         assert_eq!(meta.parent_id.as_deref(), Some("parent-id"));
         assert_eq!(meta.agent_name.as_deref(), Some("Bohr"));
+    }
+
+    #[test]
+    fn a_saved_copy_brings_its_helpers_and_is_never_replaced_by_a_shorter_one() {
+        let live = std::env::temp_dir().join(format!("cs_codex_save_{}", std::process::id()));
+        let archive = live.join("archive").join("11111111-2222-3333-4444-555555555555");
+        fs::create_dir_all(&archive).unwrap();
+        // Laid out like a saved copy, so the test doesn't look through this Mac's own sessions.
+        fs::create_dir_all(live.join(COPIED_HELPERS)).unwrap();
+        let prompt = |text: &str| item(&format!(r#"{{"type":"UserMessage","content":[{{"type":"text","text":"{}"}}]}}"#, text));
+        let source = live.join("rollout-2026-10-01T10-00-00-11111111-2222-3333-4444-555555555555.jsonl");
+        fs::write(&source, [META, &prompt("first"), &prompt("second")].join("\n")).unwrap();
+        let helper_meta = r#"{"timestamp":"2026-10-01T10:00:00Z","type":"session_meta","payload":{"id":"99999999-2222-3333-4444-555555555555","cwd":"/work/app","source":{"subagent":{"thread_spawn":{"parent_thread_id":"11111111-2222-3333-4444-555555555555","agent_role":"explorer"}}}}}"#;
+        fs::write(live.join(COPIED_HELPERS).join("rollout-2026-10-01T10-00-01-99999999-2222-3333-4444-555555555555.jsonl"), helper_meta).unwrap();
+
+        save_copy(&source, &archive).unwrap();
+        let saved = saved_session(&archive).unwrap();
+        assert_eq!((saved.tool.as_str(), saved.conversation_count, saved.project_path.as_str()), ("codex", 2, "/work/app"));
+        assert!(saved.jsonl_path.contains("archive"));
+        assert_eq!(subagents(Path::new(&saved.jsonl_path)).len(), 1, "the helper wasn't copied, or isn't found beside its parent");
+
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        fs::write(&source, [META, &prompt("first")].join("\n")).unwrap();
+        save_copy(&source, &archive).unwrap();
+        assert_eq!(saved_session(&archive).unwrap().conversation_count, 2, "a damaged transcript replaced the good copy");
+        let _ = fs::remove_dir_all(&live);
     }
 
     #[test]
@@ -2946,10 +3036,10 @@ text(p); const other = {step:"not part of the plan"};"#;
     #[test]
     fn a_changed_file_is_read_again() {
         // The session cache holds one entry, so another test's load could hide a stale read. Alone in a child process.
-        if std::env::var_os("EVERTUSK_ALONE").is_none() {
+        if std::env::var_os("CATLOG_ALONE").is_none() {
             let output = std::process::Command::new(std::env::current_exe().unwrap())
                 .args(["--exact", "commands::codex::tests::a_changed_file_is_read_again"])
-                .env("EVERTUSK_ALONE", "1")
+                .env("CATLOG_ALONE", "1")
                 .output()
                 .unwrap();
             let report = String::from_utf8_lossy(&output.stdout);

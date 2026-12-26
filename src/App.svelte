@@ -14,11 +14,13 @@
   import Sidebar, { type Scope } from "./lib/Sidebar.svelte";
   import SessionList from "./lib/SessionList.svelte";
   import ConversationView from "./lib/ConversationView.svelte";
+  import Library from "./lib/Library.svelte";
+  import ToolIcon from "./lib/ToolIcon.svelte";
   import ShortcutsOverlay from "./lib/ShortcutsOverlay.svelte";
   import SettingsPanel from "./lib/SettingsPanel.svelte";
   import WelcomeModal from "./lib/WelcomeModal.svelte";
   import { bookmarks, removeBookmark } from "./lib/bookmarks.svelte";
-  import { projectLabels, sessionTitle, timeMs } from "./lib/format";
+  import { clothClass, isRunning, projectLabels, sessionTitle, timeMs, TOOL_ORDER, toolOf } from "./lib/format";
   import { dialogIsOpen } from "./lib/dialog";
   import { preferences, dismissWelcome, setPanels } from "./lib/preferences.svelte";
 
@@ -37,6 +39,9 @@
   let toolFilter = $state("all");
 
   let selectedSession = $state<SessionInfo | null>(null);
+  // Sessions you've opened, as tabs in the title bar.
+  let openTabs: SessionInfo[] = $state([]);
+  const MAX_TABS = 5;
   let messages: ConversationMessage[] = $state([]);
   let loadingMessages = $state(false);
   let refreshing = $state(false);
@@ -96,19 +101,26 @@
 
   let labels = $derived(projectLabels(allProjects));
 
-  let tools = $derived([...new Set(allSessions.map((session) => session.tool))].sort());
+  let tools = $derived([...new Set(allSessions.map(toolOf))].sort((first, second) => TOOL_ORDER.indexOf(first) - TOOL_ORDER.indexOf(second)));
 
-  let visibleSessions = $derived(
+  let scopedSessions = $derived(
     allSessions.filter((session) => {
-      if (toolFilter !== "all" && session.tool !== toolFilter) return false;
       if (scope.kind === "saved") return archivedSessionIds.has(session.session_id);
       if (scope.kind === "project") return session.project_path === scope.path;
       return true;
     })
   );
+  let filteredSessions = $derived(toolFilter === "all" ? allSessions : allSessions.filter((session) => toolOf(session) === toolFilter));
+  let visibleSessions = $derived(toolFilter === "all" ? scopedSessions : scopedSessions.filter((session) => toolOf(session) === toolFilter));
+
+  let toolCounts = $derived.by(() => {
+    const counts = new Map<string, number>();
+    for (const session of scopedSessions) counts.set(toolOf(session), (counts.get(toolOf(session)) ?? 0) + 1);
+    return counts;
+  });
 
   let heading = $derived.by(() => {
-    if (scope.kind === "all") return "All activity";
+    if (scope.kind === "all") return "All sessions";
     if (scope.kind === "saved") return "Saved";
     const path = scope.path;
     return labels.get(path) ?? "Project";
@@ -173,14 +185,14 @@
     else focusSelectedRow();
   }
 
-  let projectCounts = $derived.by(() => {
-    const counts = new Map<string, number>();
-    for (const session of allSessions) {
-      if (toolFilter === "all" || session.tool === toolFilter) {
-        counts.set(session.project_path, (counts.get(session.project_path) ?? 0) + 1);
-      }
+  let sessionsByProject = $derived.by(() => {
+    const grouped = new Map<string, SessionInfo[]>();
+    for (const session of filteredSessions) {
+      const group = grouped.get(session.project_path);
+      if (group) group.push(session);
+      else grouped.set(session.project_path, [session]);
     }
-    return counts;
+    return grouped;
   });
 
   // With no session open, the list is the only thing to look at, so it can't be hidden.
@@ -209,6 +221,7 @@
       initialLoading = false;
       projectsLoading = false;
     }
+    saveQuietSessions();
   }
 
   // Why the last save fell short, shown in the session header. The transcript can still
@@ -253,12 +266,117 @@
     }
   }
 
-  // Keep a saved session's copy current. Only Claude Code sessions are archived.
+  // Keep a saved session's copy current. ChatGPT threads are copies already.
   function refreshArchiveIfSaved(session: SessionInfo) {
-    if (session.tool !== "claude" || !archivedSessionIds.has(session.session_id)) return;
+    if (session.chatgpt_url || !archivedSessionIds.has(session.session_id)) return;
     invoke("archive_session", archiveArguments(session)).catch(() => {
       // The live file has expired: the archive is what's being read, so nothing to do.
     });
+  }
+
+  // What each session's file looked like when it was last copied from here, so one that can't be
+  // copied isn't retried until it changes.
+  const copyAttempts = new Map<string, string | null>();
+  let savingQuietSessions = false;
+
+  // Runs after each scan. A saved session you carried on with gets a fresh copy, and with
+  // "Save every new session" on, so does anything worked on since that was switched on. Only
+  // once it goes quiet: copying a running session every few seconds would be wasted work.
+  async function saveQuietSessions() {
+    if (savingQuietSessions) return;
+    savingQuietSessions = true;
+    try {
+      const copies = new Map(archivedSessions.map((session) => [session.session_id, session]));
+      const autoSaveSince = preferences.autoSaveSince;
+      const due = liveSessions.filter((session) => {
+        if (session.chatgpt_url || isRunning(session, Date.now())) return false;
+        if (copyAttempts.get(session.jsonl_path) === session.last_written && copyAttempts.has(session.jsonl_path)) return false;
+        const copy = copies.get(session.session_id);
+        if (copy) return timeMs(copy.modified) < timeMs(session.modified);
+        return autoSaveSince !== null && timeMs(session.modified) > autoSaveSince;
+      });
+      for (const session of due) {
+        copyAttempts.set(session.jsonl_path, session.last_written);
+        await invoke("archive_session", archiveArguments(session)).catch((archiveError) => {
+          console.error("Couldn't copy a session:", archiveError);
+        });
+      }
+      if (due.length > 0) await loadArchivedSessions();
+    } finally {
+      savingQuietSessions = false;
+    }
+  }
+
+  let resumeError = $state("");
+
+  // Carries a session on where it ran. A thread stored in ChatGPT carries on there.
+  async function resumeSession(session: SessionInfo) {
+    resumeError = "";
+    try {
+      if (session.chatgpt_url) await invoke("open_external_url", { url: session.chatgpt_url });
+      else await invoke("resume_session", { tool: session.tool, sessionId: session.session_id, folder: session.project_path, jsonlPath: session.jsonl_path, terminal: preferences.terminalApp });
+    } catch (openError) {
+      resumeError = String(openError);
+    }
+  }
+
+  // Where you were in each session, so its tab brings you back there.
+  const lastPlaces = new Map<string, string>();
+  const WORTH_REMEMBERING_PX = 200;
+
+  function rememberPlace() {
+    const reader = document.querySelector<HTMLElement>(".messages-container");
+    if (!selectedSession || !reader || loadingMessages) return;
+    lastPlaces.delete(selectedSession.jsonl_path);
+    if (reader.scrollTop < WORTH_REMEMBERING_PX) return;
+    const middle = reader.getBoundingClientRect().top + reader.clientHeight / 2;
+    const slot = [...reader.querySelectorAll<HTMLElement>("[data-msg-index]")].find((candidate) => candidate.getBoundingClientRect().bottom > middle);
+    const place = slot && messages[Number(slot.dataset.msgIndex)]?.timestamp;
+    if (place) lastPlaces.set(selectedSession.jsonl_path, place);
+  }
+
+  // Walking the list with the arrow keys reuses one tab, or a stroll would fill the bar.
+  function showInTabs(session: SessionInfo, browsing: boolean) {
+    if (openTabs.some((tab) => tab.jsonl_path === session.jsonl_path)) return;
+    const current = openTabs.findIndex((tab) => tab.jsonl_path === selectedSession?.jsonl_path);
+    if (browsing && current !== -1) openTabs[current] = session;
+    else openTabs = [...openTabs, session].slice(-MAX_TABS);
+  }
+
+  function closeSession() {
+    rememberPlace();
+    messagesLoaderGeneration += 1;
+    selectedSession = null;
+    messages = [];
+    loadingMessages = false;
+    messageError = "";
+    resumeError = "";
+  }
+
+  function openTab(tab: SessionInfo) {
+    if (tab.jsonl_path === selectedSession?.jsonl_path) {
+      listWanted = false;
+      return;
+    }
+    const current = allSessions.find((session) => session.jsonl_path === tab.jsonl_path) ?? tab;
+    selectSession(current, lastPlaces.get(tab.jsonl_path) ?? null);
+  }
+
+  function closeTab(tab: SessionInfo) {
+    const position = openTabs.findIndex((entry) => entry.jsonl_path === tab.jsonl_path);
+    openTabs = openTabs.filter((entry) => entry.jsonl_path !== tab.jsonl_path);
+    if (tab.jsonl_path !== selectedSession?.jsonl_path) return;
+    const neighbour = openTabs[Math.min(position, openTabs.length - 1)];
+    if (neighbour) openTab(neighbour);
+    else closeSession();
+  }
+
+  // The rail goes to a place: its page on the right, its sessions in the list. The session you
+  // were reading stays in its tab.
+  function goTo(nextScope: Scope) {
+    scope = nextScope;
+    searchQuery = "";
+    closeSession();
   }
 
   // Why the open session couldn't be reloaded. What was already read stays on screen.
@@ -267,7 +385,9 @@
   // Bumped per navigation, so a slow response can't overwrite a newer selection.
   let messagesLoaderGeneration = 0;
 
-  async function selectSession(session: SessionInfo, scrollTimestamp: string | null = null, search = "") {
+  async function selectSession(session: SessionInfo, scrollTimestamp: string | null = null, search = "", browsing = false) {
+    rememberPlace();
+    showInTabs(session, browsing);
     messagesLoaderGeneration += 1;
     const myGeneration = messagesLoaderGeneration;
     selectedSession = session;
@@ -275,6 +395,7 @@
     messageError = "";
     listWanted = false;
     saveError = "";
+    resumeError = "";
     pendingScrollTimestamp = scrollTimestamp;
     pendingSearch = search;
     loadingMessages = true;
@@ -482,8 +603,8 @@
   }
 
   $effect(() => {
-    loadAll();
-    loadArchivedSessions();
+    // The copies first: until they're known, every saved session would look unsaved.
+    loadArchivedSessions().then(loadAll);
     checkForUpdates();
     const timer = setInterval(() => {
       if (!document.hidden) loadAll();
@@ -539,10 +660,7 @@
     }
     if ((event.key === "b" || event.key === "B") && !event.metaKey && !event.ctrlKey && !event.altKey) {
       event.preventDefault();
-      scope = scope.kind === "saved" ? { kind: "all" } : { kind: "saved" };
-      searchQuery = "";
-      listWanted = true;
-      setPanels(preferences.railHidden, false);
+      goTo(scope.kind === "saved" ? { kind: "all" } : { kind: "saved" });
     }
   }
 </script>
@@ -610,12 +728,12 @@
 {/if}
 
 {#if !initialLoading && !preferences.hasSeenWelcome}
-  <WelcomeModal onDismiss={dismissWelcome} />
+  <WelcomeModal sessionCount={allSessions.length} {tools} projectCount={allProjects.length} onDismiss={dismissWelcome} onFind={() => document.querySelector<HTMLElement>(".board .search input")?.focus()} />
 {/if}
 
 {#snippet paneFailed(error: unknown, reset: () => void)}
   <div class="pane-failed" role="alert">
-    <h2>This part of Evertusk stopped working</h2>
+    <h2>This part of Catlog stopped working</h2>
     <p>{String(error)}</p>
     <button class="update-btn ghost" onclick={reset}>Try again</button>
   </div>
@@ -637,35 +755,35 @@
         <span class="tip" role="tooltip">{selectedSession ? "Toggle sessions" : "Open a session first"}{#if selectedSession} <kbd>⌘2</kbd>{/if}</span>
       </button>
     </div>
-    {#if selectedSession}
-      <h1 class="session-title" data-tauri-drag-region>{sessionTitle(selectedSession)}</h1>
-    {:else}
-      <h1 class="sr-only">Evertusk</h1>
-    {/if}
+    <nav class="tabs-bar" aria-label="Open sessions" data-tauri-drag-region>
+      {#each openTabs as tab (tab.jsonl_path)}
+        {@const current = tab.jsonl_path === selectedSession?.jsonl_path}
+        <div class="open-tab {clothClass(toolOf(tab))}" class:current>
+          <button class="tab-name" aria-current={current ? "page" : undefined} title={sessionTitle(tab)} onclick={() => openTab(tab)}>
+            <ToolIcon tool={toolOf(tab)} size={15} /><span>{sessionTitle(tab, 60)}</span>
+          </button>
+          <button class="tab-close" aria-label="Close {sessionTitle(tab, 60)}" onclick={() => closeTab(tab)}>
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12" /></svg>
+          </button>
+        </div>
+      {/each}
+    </nav>
   </header>
   <div class="panes">
   <svelte:boundary failed={paneFailed}>
   <Sidebar
     projects={allProjects}
-    {tools}
+    {sessionsByProject}
     {scope}
     {toolFilter}
-    {projectCounts}
+    totalCount={filteredSessions.length}
     loading={projectsLoading}
     savedCount={archivedSessionIds.size + bookmarks.length}
     savedDetail={`${archivedSessionIds.size} saved session${archivedSessionIds.size === 1 ? "" : "s"} and ${bookmarks.length} bookmarked message${bookmarks.length === 1 ? "" : "s"}`}
-    bind:searchQuery
-    onScope={(nextScope) => {
-      scope = nextScope;
-      searchQuery = "";
-      listWanted = true;
-      setPanels(preferences.railHidden, false);
-    }}
-    onToolFilter={(tool) => (toolFilter = tool)}
+    searching={!!searchQuery.trim()}
+    onScope={goTo}
     onOpenSettings={() => (showSettings = true)}
     onOpenShortcuts={() => (showShortcuts = true)}
-    onRevealSearch={() => setPanels(false, preferences.listHidden)}
-    onSearchDismissed={handleSearchDismissed}
   />
   </svelte:boundary>
   <svelte:boundary failed={paneFailed}>
@@ -678,7 +796,9 @@
     savedSessionIds={archivedSessionIds}
     loading={initialLoading}
     showProject={scope.kind !== "project"}
-    {searchQuery}
+    {tools}
+    {toolCounts}
+    bind:searchQuery
     {searchResults}
     {searching}
     savedMode={scope.kind === "saved"}
@@ -686,8 +806,13 @@
     {toolFilter}
     problems={readProblems}
     notice={fetchNotice}
-    onClearToolFilter={() => (toolFilter = "all")}
-    onSelect={(session) => selectSession(session)}
+    onToolFilter={(tool) => (toolFilter = tool)}
+    onRevealSearch={() => {
+      listWanted = true;
+      setPanels(preferences.railHidden, false);
+    }}
+    onSearchDismissed={handleSearchDismissed}
+    onSelect={(session, browsing) => selectSession(session, null, "", browsing)}
     onOpenResult={openSearchResult}
     onOpenBookmark={openBookmark}
     onRemoveBookmark={removeBookmark}
@@ -695,6 +820,21 @@
   </svelte:boundary>
   <main class="main-content">
     <svelte:boundary failed={paneFailed}>
+    {#if !selectedSession && !initialLoading && allSessions.length > 0}
+    <Library
+      {scope}
+      sessions={visibleSessions}
+      {allSessions}
+      {labels}
+      savedSessionIds={archivedSessionIds}
+      {bookmarks}
+      {resumeError}
+      onOpen={(session) => selectSession(session)}
+      onResume={resumeSession}
+      onOpenBookmark={openBookmark}
+      onScope={goTo}
+    />
+    {:else}
     <ConversationView
       session={selectedSession}
       {messages}
@@ -720,7 +860,10 @@
       onDismissReloadProblem={() => (reloadProblem = "")}
       onReturnToList={returnToList}
       chatOnly={preferences.railHidden && listHidden}
+      onResume={() => selectedSession && resumeSession(selectedSession)}
+      {resumeError}
     />
+    {/if}
     </svelte:boundary>
   </main>
   </div>
@@ -734,7 +877,7 @@
   }
 
   :global(body) {
-    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", sans-serif;
+    font: 13.5px/1.5 var(--font-text);
     background: var(--bg-app);
     color: var(--text-primary);
     overflow: hidden;
@@ -759,9 +902,8 @@
     max-width: none;
     max-height: calc(100vh - 48px);
     background: var(--bg-panel);
-    border: 1px solid var(--border);
-    border-radius: 12px;
-    box-shadow: 0 20px 60px rgba(0, 0, 0, 0.6);
+    border: 1px solid var(--border-strong);
+    border-radius: 18px;
     color: var(--text-primary);
   }
 
@@ -832,7 +974,7 @@
     gap: 12px;
     height: 46px;
     padding: 0 16px 0 88px;
-    background: var(--bg-sidebar);
+    background: var(--rail);
     border-bottom: 1px solid var(--border);
     user-select: none;
   }
@@ -852,7 +994,7 @@
     height: 30px;
     background: none;
     border: none;
-    border-radius: 6px;
+    border-radius: 9px;
     color: var(--text-secondary);
     cursor: pointer;
   }
@@ -896,15 +1038,69 @@
     color: var(--text-secondary);
   }
 
-  .session-title {
+  .tabs-bar {
+    display: flex;
+    flex: 1;
+    align-items: flex-end;
+    align-self: stretch;
+    gap: 3px;
     min-width: 0;
+    /* Over the bar's own line, so the open tab runs into the session below it. */
+    margin-bottom: -1px;
+  }
+
+  .open-tab {
+    display: flex;
+    flex: 0 1 218px;
+    align-items: center;
+    gap: 4px;
+    min-width: 0;
+    height: 39px;
+    padding-right: 6px;
+    border-radius: 10px 10px 0 0;
+    color: var(--text-muted);
+  }
+
+  .open-tab:hover { background: var(--bg-hover); }
+  .open-tab.current { background: var(--tint); font-weight: 600; color: var(--text-primary); }
+
+  .tab-name {
+    display: flex;
+    flex: 1;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+    height: 100%;
+    padding: 0 0 0 12px;
+    background: none;
+    border: none;
+    font: inherit;
+    color: inherit;
+    cursor: pointer;
+  }
+
+  .tab-name span {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    font-size: 14px;
-    font-weight: 500;
-    color: var(--text-primary);
   }
+
+  .tab-name:focus-visible { outline-offset: -3px; }
+
+  .tab-close {
+    display: grid;
+    flex-shrink: 0;
+    place-items: center;
+    width: 24px;
+    height: 24px;
+    background: none;
+    border: none;
+    border-radius: 7px;
+    color: inherit;
+    cursor: pointer;
+  }
+
+  .tab-close:hover { background: var(--bg-elevated); color: var(--text-primary); }
 
   .back { display: none; }
 
@@ -928,7 +1124,6 @@
     .main-content { display: none; }
     .app.has-session :global(.board) { display: none; }
     .app.has-session .main-content { display: block; }
-    .app:not(.has-session) .session-title { display: none; }
   }
 
   .update-banner {

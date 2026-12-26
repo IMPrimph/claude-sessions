@@ -1,7 +1,7 @@
 {
   "$schema": "https://raw.githubusercontent.com/nicholasio/tauri-apps-tauri/refs/heads/dev/crates/tauri-cli/schema.json",
-  "productName": "Evertusk",
-  "version": "1.4.0",
+  "productName": "Catlog",
+  "version": "1.5.0",
   "identifier": "com.claude-sessions.app",
   "build": {
     "frontendDist": "../dist",
@@ -12,12 +12,12 @@
   "app": {
     "windows": [
       {
-        "title": "Evertusk",
+        "title": "Catlog",
         "width": 1200,
         "height": 800,
         "minWidth": 800,
         "minHeight": 600,
-        "backgroundColor": "#0c0c0d",
+        "backgroundColor": "#000000",
         "zoomHotkeysEnabled": true,
         "titleBarStyle": "Overlay",
         "hiddenTitle": true,

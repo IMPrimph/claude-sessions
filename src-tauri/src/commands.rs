@@ -29,7 +29,7 @@ pub struct SessionInfo {
     pub session_id: String,
     /// Which agent wrote this session: "claude" or "codex".
     pub tool: String,
-    /// Archived inside the tool itself, which is different from saved in Evertusk.
+    /// Archived inside the tool itself, which is different from saved in Catlog.
     pub archived_in_tool: bool,
     pub summary: Option<String>,
     pub custom_title: Option<String>,
@@ -53,6 +53,13 @@ pub struct SessionInfo {
     /// Where the thread lives in ChatGPT, for a Codex thread saved from there.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub chatgpt_url: Option<String>,
+}
+
+impl SessionInfo {
+    /// The tool people look for it under. Threads stored in ChatGPT are read by the Codex code.
+    fn shown_tool(&self) -> &str {
+        if self.chatgpt_url.is_some() { "chatgpt" } else { &self.tool }
+    }
 }
 
 #[derive(Debug, Serialize, Clone, Default)]
@@ -430,6 +437,19 @@ fn current_archive_root() -> Option<PathBuf> {
 /// Folders in the archive that aren't saved sessions.
 const SHARED_ARCHIVE_FOLDERS: &[&str] = &["image-cache", codex::chatgpt::FOLDER];
 
+/// A session's folder in the archive. The id comes from the window, and joining or deleting a path
+/// built from anything but a plain id could reach outside that folder.
+fn session_folder(root: &Path, session_id: &str) -> Result<PathBuf, String> {
+    if !is_plain_id(session_id) || SHARED_ARCHIVE_FOLDERS.contains(&session_id) {
+        return Err(format!("Not a session id: {}", session_id));
+    }
+    Ok(root.join(session_id))
+}
+
+fn is_plain_id(id: &str) -> bool {
+    !id.is_empty() && id.chars().all(|character| character.is_ascii_alphanumeric() || character == '-' || character == '_')
+}
+
 fn archive_root_in(data_dir: &Path) -> PathBuf {
     if let Ok(text) = fs::read_to_string(data_dir.join("config.json")) {
         if let Ok(value) = serde_json::from_str::<Value>(&text) {
@@ -614,6 +634,54 @@ pub fn open_external_url(url: String) -> Result<(), String> {
     Ok(())
 }
 
+/// Carry a session on in a terminal, in the folder it ran in.
+#[tauri::command(async)]
+pub fn resume_session(app: tauri::AppHandle, tool: String, session_id: String, folder: String, jsonl_path: String, terminal: String) -> Result<(), String> {
+    use std::os::unix::fs::PermissionsExt;
+    if archive_root(&app).is_ok_and(|root| Path::new(&jsonl_path).starts_with(root)) {
+        return Err("The tool that ran this session has cleared its own copy, so there's nothing for it to resume. The copy saved here still opens and exports.".to_string());
+    }
+    let script = resume_script(&tool, &session_id, &folder)?;
+    let app_name = match terminal.as_str() {
+        "iTerm" => "iTerm",
+        _ => "Terminal",
+    };
+    // A .command file rather than AppleScript, which would first ask to control the terminal.
+    let file = std::env::temp_dir().join(format!("catlog-resume-{}.command", session_id));
+    fs::write(&file, script)
+        .and_then(|_| fs::set_permissions(&file, fs::Permissions::from_mode(0o700)))
+        .map_err(|write_error| format!("Couldn't start {}: {}", app_name, write_error))?;
+    let opened = std::process::Command::new("open")
+        .args(["-a", app_name])
+        .arg(&file)
+        .status()
+        .map_err(|open_error| format!("Couldn't open {}: {}", app_name, open_error))?;
+    if opened.success() { Ok(()) } else { Err(format!("Couldn't open {}", app_name)) }
+}
+
+/// The tool runs in your own interactive shell, so it's found however you installed it, and you're
+/// left at a prompt in that folder when it ends.
+fn resume_script(tool: &str, session_id: &str, folder: &str) -> Result<String, String> {
+    let program = match tool {
+        "claude" => "claude --resume",
+        "codex" => "codex resume",
+        "opencode" => "opencode --session",
+        _ => return Err(format!("Don't know how to resume a {} session", tool)),
+    };
+    if !is_plain_id(session_id) || session_id.starts_with('-') {
+        return Err(format!("Not a session id: {}", session_id));
+    }
+    if !Path::new(folder).is_absolute() || !Path::new(folder).is_dir() {
+        return Err(format!("The folder this session ran in is gone: {}", folder));
+    }
+    Ok(format!(
+        "#!/bin/sh\nrm -f -- \"$0\"\ncd '{}' || exit 1\nclear\n\"$SHELL\" -ilc '{} {}'\nexec \"$SHELL\" -il\n",
+        folder.replace('\'', "'\\''"),
+        program,
+        session_id
+    ))
+}
+
 /// Show an exported file in Finder, selected. Existing files only, and the path goes to `open`
 /// as its own argument, so it's never read as a flag or by a shell.
 #[tauri::command(async)]
@@ -648,7 +716,7 @@ fn copy_dir_recursive(source: &Path, destination: &Path) -> std::io::Result<()> 
 /// Copy to a temporary name, then rename: an interrupted copy can't damage what's there.
 fn copy_file_whole(source: &Path, destination: &Path) -> std::io::Result<()> {
     let mut temporary_name = destination.as_os_str().to_os_string();
-    temporary_name.push(".evertusk-tmp");
+    temporary_name.push(".catlog-tmp");
     let temporary = PathBuf::from(temporary_name);
     let copied = fs::copy(source, &temporary).and_then(|_| fs::rename(&temporary, destination));
     if copied.is_err() {
@@ -766,8 +834,8 @@ fn session_folder_is_complete(source_dir: &Path, dest_dir: &Path) -> bool {
     }
 }
 
-/// Copy a session's transcript + subagent logs + pasted images into the local
-/// archive so it survives Claude Code's 30-day cleanup, keeping bookmarks openable.
+/// Keep a full copy of a session in the local archive, whichever tool ran it, so it stays
+/// readable and its bookmarks stay openable whatever that tool does with its own copy.
 #[tauri::command(async)]
 pub fn archive_session(
     app: tauri::AppHandle,
@@ -780,6 +848,11 @@ pub fn archive_session(
     let _archive_guard = lock_archive_writes();
     let root = archive_root(&app)?;
     let source = PathBuf::from(&jsonl_path);
+    let session_dir = session_folder(&root, &session_id)?;
+    // An expired session is opened from its archive, so the source can be the copy itself.
+    if source.starts_with(&root) {
+        return Ok(());
+    }
     let live_images = dirs::home_dir()
         .map(|home| home.join(".claude").join("image-cache").join(&session_id));
     let meta = serde_json::json!({
@@ -790,7 +863,22 @@ pub fn archive_session(
         "source_path": jsonl_path,
         "archived_at": chrono::Utc::now().to_rfc3339(),
     });
+    if codex::is_codex_path(&source) {
+        return archive_codex_session_to(&session_dir, &source, &meta);
+    }
     archive_session_to(&root, &source, &session_id, live_images.as_deref(), &meta)
+}
+
+/// Codex and OpenCode sessions, which `codex` knows how to copy. A first save that fails leaves no
+/// empty folder behind to be counted as a saved session.
+fn archive_codex_session_to(session_dir: &Path, source: &Path, meta: &Value) -> Result<(), String> {
+    fs::create_dir_all(session_dir).map_err(|create_error| format!("Cannot create archive dir: {}", create_error))?;
+    if let Err(copy_error) = codex::save_copy(source, session_dir) {
+        let _ = fs::remove_dir(session_dir);
+        return Err(copy_error);
+    }
+    fs::write(session_dir.join("meta.json"), serde_json::to_string_pretty(meta).unwrap_or_default())
+        .map_err(|write_error| format!("Saved the transcript, but couldn't copy metadata: {}", write_error))
 }
 
 /// If a session has been archived, returns its archived transcript path — used as a
@@ -798,12 +886,12 @@ pub fn archive_session(
 #[tauri::command(async)]
 pub fn get_archived_session_path(app: tauri::AppHandle, session_id: String) -> Option<String> {
     let root = archive_root(&app).ok()?;
-    let dest = root.join(&session_id).join(format!("{}.jsonl", session_id));
-    if dest.exists() {
-        Some(dest.to_string_lossy().to_string())
-    } else {
-        None
+    let session_dir = session_folder(&root, &session_id).ok()?;
+    let transcript = session_dir.join(format!("{}.jsonl", session_id));
+    if transcript.exists() {
+        return Some(transcript.to_string_lossy().to_string());
     }
+    codex::saved_session(&session_dir).map(|session| session.jsonl_path)
 }
 
 /// Every archived session, pointing at its archived transcript. The UI marks saved
@@ -813,6 +901,7 @@ pub fn get_archived_session_path(app: tauri::AppHandle, session_id: String) -> O
 pub fn get_archived_sessions(app: tauri::AppHandle) -> Vec<SessionInfo> {
     let sessions = archive_root(&app).map(|root| archived_sessions_in(&root)).unwrap_or_default();
     CLAUDE_INDEX.save();
+    codex::save_index();
     sessions
 }
 
@@ -829,16 +918,24 @@ fn archived_sessions_in(root: &Path) -> Vec<SessionInfo> {
         if SHARED_ARCHIVE_FOLDERS.contains(&session_id.as_str()) || !entry.path().is_dir() {
             continue;
         }
-        // Only count it as saved if the transcript is actually present.
-        let jsonl_path = entry.path().join(format!("{}.jsonl", session_id));
-        if !jsonl_path.exists() {
-            continue;
-        }
         let meta: Value = fs::read_to_string(entry.path().join("meta.json"))
             .ok()
             .and_then(|text| serde_json::from_str(&text).ok())
             .unwrap_or(Value::Null);
         let meta_text = |key: &str| meta.get(key).and_then(|value| value.as_str()).map(String::from);
+        // Only count it as saved if the transcript is actually present.
+        let jsonl_path = entry.path().join(format!("{}.jsonl", session_id));
+        if !jsonl_path.exists() {
+            if let Some(session) = codex::saved_session(&entry.path()) {
+                sessions.push(SessionInfo {
+                    ai_title: session.ai_title.clone().or_else(|| meta_text("title")),
+                    archived_in_tool: false,
+                    last_written: None,
+                    ..session
+                });
+            }
+            continue;
+        }
         // A copy with no usable meta.json still knows its folder from the transcript.
         let project_path = meta_text("project_path")
             .filter(|path| !path.is_empty())
@@ -880,7 +977,7 @@ fn archived_sessions_in(root: &Path) -> Vec<SessionInfo> {
 pub fn unarchive_session(app: tauri::AppHandle, session_id: String) -> Result<(), String> {
     let _archive_guard = lock_archive_writes();
     let root = archive_root(&app)?;
-    let session_dir = root.join(&session_id);
+    let session_dir = session_folder(&root, &session_id)?;
     if session_dir.exists() {
         fs::remove_dir_all(&session_dir)
             .map_err(|error| format!("Failed to remove archived session: {}", error))?;
@@ -912,7 +1009,9 @@ pub struct FileEditEntry {
 pub struct FileChange {
     pub path: String,
     pub display_path: String,
+    /// Every edit tried, including the ones marked `failed`.
     pub edits: Vec<FileEditEntry>,
+    /// Edits that were applied.
     pub edit_count: u32,
     pub read_count: u32,
 }
@@ -931,6 +1030,8 @@ struct FileChangeLog {
     rejected_calls: std::collections::HashSet<String>,
     /// What a Write replaced, recorded with its result.
     replaced_files: std::collections::HashMap<String, String>,
+    /// Lines already added: a subagent continued from another starts with a copy of its log.
+    seen_lines: std::collections::HashSet<String>,
 }
 
 impl FileChangeLog {
@@ -955,6 +1056,10 @@ impl FileChangeLog {
                 Ok(parsed) => parsed,
                 Err(_) => continue,
             };
+            let line_id = value.get("uuid").and_then(|uuid| uuid.as_str());
+            if line_id.is_some_and(|line_id| !self.seen_lines.insert(line_id.to_string())) {
+                continue;
+            }
             match value.get("type").and_then(|kind| kind.as_str()) {
                 Some("assistant") => self.collect_calls(&value),
                 Some("user") => self.collect_outcomes(&value),
@@ -1017,8 +1122,7 @@ impl FileChangeLog {
         }
     }
 
-    /// Join each edit with its outcome and put it in time order: subagents' logs are read
-    /// after the session's, though they ran during it.
+    /// Join each edit with its outcome.
     fn finish(mut self) -> std::collections::HashMap<String, FileBucket> {
         for bucket in self.buckets.values_mut() {
             for edit in &mut bucket.edits {
@@ -1029,10 +1133,36 @@ impl FileChangeLog {
                     edit.old_string = self.replaced_files.get(tool_use_id).cloned();
                 }
             }
-            bucket.edits.sort_by(|first, second| first.timestamp.cmp(&second.timestamp));
         }
         self.buckets
     }
+}
+
+/// The Changes tab's list, the same for every tool: `edit_count` counts only edits that were
+/// applied, and edits are in time order, because helpers' logs are read after the session's
+/// though they ran during it. Most edits first, then most reads, then by name.
+fn file_changes_from(buckets: std::collections::HashMap<String, FileBucket>, project_path: &str, project_name: &str) -> Vec<FileChange> {
+    let mut changes: Vec<FileChange> = buckets
+        .into_iter()
+        .map(|(file_path, mut bucket)| {
+            bucket.edits.sort_by(|first, second| first.timestamp.cmp(&second.timestamp));
+            FileChange {
+                display_path: build_display_path(project_path, project_name, &file_path),
+                edit_count: bucket.edits.iter().filter(|edit| !edit.failed).count() as u32,
+                read_count: bucket.read_count,
+                edits: bucket.edits,
+                path: file_path,
+            }
+        })
+        .collect();
+    changes.sort_by(|first, second| {
+        second
+            .edit_count
+            .cmp(&first.edit_count)
+            .then_with(|| second.read_count.cmp(&first.read_count))
+            .then_with(|| first.display_path.cmp(&second.display_path))
+    });
+    changes
 }
 
 /// Per-session breakdown of file changes — captures the actual old/new content
@@ -1079,28 +1209,7 @@ pub fn get_session_file_changes(jsonl_path: String) -> Result<Vec<FileChange>, S
         change_log.collect(Path::new(&subagent.jsonl_path));
     }
 
-    let mut changes: Vec<FileChange> = change_log
-        .finish()
-        .into_iter()
-        .map(|(file_path, bucket)| FileChange {
-            display_path: build_display_path(&project_path, &project_name, &file_path),
-            edit_count: bucket.edits.iter().filter(|edit| !edit.failed).count() as u32,
-            read_count: bucket.read_count,
-            edits: bucket.edits,
-            path: file_path,
-        })
-        .collect();
-
-    // Sort: most edits first, then by reads, then alphabetically
-    changes.sort_by(|first, second| {
-        second
-            .edit_count
-            .cmp(&first.edit_count)
-            .then_with(|| second.read_count.cmp(&first.read_count))
-            .then_with(|| first.display_path.cmp(&second.display_path))
-    });
-
-    Ok(changes)
+    Ok(file_changes_from(change_log.finish(), &project_path, &project_name))
 }
 
 /// File edits made through Bash: `toolUseResult.bashEditDiff.files[]`, whose hunks
@@ -1844,12 +1953,13 @@ pub fn search_every_tool(query: &str, tool: Option<&str>, archived: &[SessionInf
     };
     let query_lower = query.to_lowercase();
     let query_words: Vec<&str> = query_lower.split_whitespace().collect();
-    if !query_words.is_empty() && wants("codex") {
-        results.extend(codex::search(&query_words, &is_stale));
+    if !query_words.is_empty() && (wants("codex") || wants("chatgpt")) {
+        results.extend(codex::search(&query_words, archived, &is_stale));
         results.extend(codex_project_matches(&query_words, &results));
+        results.retain(|result| wants(&result.tool));
     }
     if !query_words.is_empty() && wants("opencode") {
-        results.extend(codex::opencode::search(&query_words, &is_stale));
+        results.extend(codex::opencode::search(&query_words, archived, &is_stale));
     }
     results.sort_by_key(|result| std::cmp::Reverse(timestamp_millis(result.timestamp.as_deref())));
     results.truncate(50);
@@ -1863,9 +1973,10 @@ fn codex_project_matches(query_words: &[&str], found: &[GlobalSearchResult]) -> 
         .filter(|session| {
             let names = format!("{} {}", project_name_of(&session.project_path), session.custom_title.as_deref().unwrap_or("")).to_lowercase();
             query_words.iter().all(|word| names.contains(word))
-                && !found.iter().any(|result| result.tool == "codex" && result.session_id == session.session_id)
+                && !found.iter().any(|result| result.tool == session.shown_tool() && result.session_id == session.session_id)
         })
         .map(|session| GlobalSearchResult {
+            tool: session.shown_tool().to_string(),
             session_name: session
                 .custom_title
                 .or(session.ai_title)
@@ -1874,7 +1985,6 @@ fn codex_project_matches(query_words: &[&str], found: &[GlobalSearchResult]) -> 
                 .chars()
                 .take(120)
                 .collect(),
-            tool: session.tool,
             session_id: session.session_id,
             project_name: project_name_of(&session.project_path),
             project_path: session.project_path,
@@ -1928,7 +2038,7 @@ fn search_transcripts_unless(
         }
     }
 
-    for session in archived.iter().filter(|session| !live_ids.contains(&session.session_id)) {
+    for session in archived.iter().filter(|session| session.tool == "claude" && !live_ids.contains(&session.session_id)) {
         results.extend(search_transcript(
             Path::new(&session.jsonl_path),
             &session.project_path,
@@ -5809,6 +5919,37 @@ mod tests {
     }
 
     #[test]
+    fn only_a_plain_id_names_a_folder_in_the_archive() {
+        let root = Path::new("/archive");
+        assert_eq!(session_folder(root, "ses_01Ab-2").unwrap(), root.join("ses_01Ab-2"));
+        for unsafe_id in ["", "..", "../notes", "a/b", "/etc", "image-cache", "chatgpt"] {
+            assert!(session_folder(root, unsafe_id).is_err(), "{:?} was accepted", unsafe_id);
+        }
+    }
+
+    #[test]
+    fn resuming_runs_the_tool_in_its_folder_whatever_the_folder_is_called() {
+        let base = std::env::temp_dir().join(format!("cs_resume_{}", std::process::id()));
+        let folder = base.join("it's; touch pwned $(touch pwned)");
+        fs::create_dir_all(&folder).unwrap();
+        // Stands in for the person's shell, and says what it was asked to run and where.
+        let shell = base.join("shell");
+        fs::write(&shell, "#!/bin/sh\nprintf '%s|%s\\n' \"$PWD\" \"$2\"\n").unwrap();
+        std::process::Command::new("chmod").arg("+x").arg(&shell).status().unwrap();
+        let script = base.join("resume.command");
+        fs::write(&script, resume_script("claude", "abc-123", folder.to_str().unwrap()).unwrap()).unwrap();
+        let ran = std::process::Command::new("sh").arg(&script).env("SHELL", &shell).env("TERM", "dumb").output().unwrap();
+        let printed = String::from_utf8_lossy(&ran.stdout).to_string();
+        assert!(printed.contains("pwned)|claude --resume abc-123"), "{}", printed);
+        assert!(!script.exists() && !folder.join("pwned").exists() && !base.join("pwned").exists());
+
+        assert!(resume_script("claude", "a; rm -rf ~", folder.to_str().unwrap()).is_err());
+        assert!(resume_script("claude", "--dangerously-skip-permissions", folder.to_str().unwrap()).is_err());
+        assert!(resume_script("claude", "abc", "/no/such/folder").unwrap_err().contains("is gone"));
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
     fn archived_sessions_are_listed_from_archive_with_meta_project() {
         let session_id = format!("sess-listed-{}", std::process::id());
         let base = std::env::temp_dir().join(format!("cs_archived_list_test_{}", std::process::id()));
@@ -6436,11 +6577,11 @@ mod tests {
     #[test]
     fn a_saved_index_is_used_until_the_file_changes_and_bad_ones_are_ignored() {
         // Rerun alone with its own cache folder: this saves a real index file.
-        if std::env::var_os("EVERTUSK_INDEX_TEST").is_none() {
+        if std::env::var_os("CATLOG_INDEX_TEST").is_none() {
             let folder = TestFolder::new("index_test_home");
             let output = std::process::Command::new(std::env::current_exe().unwrap())
                 .args(["--exact", "commands::tests::a_saved_index_is_used_until_the_file_changes_and_bad_ones_are_ignored", "--nocapture"])
-                .env("EVERTUSK_INDEX_TEST", "1")
+                .env("CATLOG_INDEX_TEST", "1")
                 .env("HOME", &folder.0)
                 .output()
                 .unwrap();
@@ -6618,6 +6759,17 @@ mod tests {
         let changes = get_session_file_changes(path).unwrap();
         let order: Vec<_> = changes[0].edits.iter().map(|edit| edit.tool_use_id.clone().unwrap()).collect();
         assert_eq!(order, ["earlier", "later"]);
+    }
+
+    #[test]
+    fn an_edit_copied_into_a_continued_agents_log_counts_once() {
+        let folder = TestFolder::new("copied_agent");
+        let call = |uuid: &str, id: &str| format!(r#"{{"type":"assistant","uuid":"{uuid}","message":{{"content":[{{"type":"tool_use","id":"{id}","name":"Write","input":{{"file_path":"/p/a.rs","content":"x"}}}}]}}}}"#);
+        let path = folder.write("s.jsonl", &[r#"{"type":"user","message":{"content":"hi"}}"#]);
+        folder.write("s/subagents/agent-a.jsonl", &[&call("line-1", "first")]);
+        folder.write("s/subagents/agent-b.jsonl", &[&call("line-1", "first"), &call("line-2", "second")]);
+        let changes = get_session_file_changes(path).unwrap();
+        assert_eq!((changes[0].edits.len(), changes[0].edit_count), (2, 2));
     }
 
     #[test]
@@ -7213,7 +7365,7 @@ mod tests {
     /// child process pointed at a made-up one, so neither the owner's history nor other tests' threads
     /// are involved. The body runs in the child; the fixture is laid out by the parent.
     fn in_fake_home(test_name: &str, lay_out: impl FnOnce(&TestFolder), body: impl FnOnce()) {
-        if std::env::var_os("EVERTUSK_FAKE_HOME").is_some() {
+        if std::env::var_os("CATLOG_FAKE_HOME").is_some() {
             body();
             return;
         }
@@ -7223,7 +7375,7 @@ mod tests {
             .args(["--exact", &format!("commands::tests::{test_name}"), "--nocapture"])
             .env("HOME", &home.0)
             .env("CODEX_HOME", home.0.join(".codex"))
-            .env("EVERTUSK_FAKE_HOME", "1")
+            .env("CATLOG_FAKE_HOME", "1")
             .output()
             .unwrap();
         let report = String::from_utf8_lossy(&output.stdout);
@@ -7306,8 +7458,8 @@ mod tests {
             let projects = get_claude_projects_dir().unwrap();
             assert_eq!(search_transcripts_unless("needle", Some(&projects), &[], &|| false).len(), 2);
             assert!(search_transcripts_unless("needle", Some(&projects), &[], &|| true).is_empty());
-            assert_eq!(codex::search(&["needle"], &|| false).len(), 1);
-            assert!(codex::search(&["needle"], &|| true).is_empty());
+            assert_eq!(codex::search(&["needle"], &[], &|| false).len(), 1);
+            assert!(codex::search(&["needle"], &[], &|| true).is_empty());
         });
     }
 

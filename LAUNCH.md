@@ -1,186 +1,149 @@
-# Evertusk — Launch Kit
+# Catlog launch kit
 
-Brand: **amber "kept"** · Positioning: **"Keep your Claude Code history. Nothing expires."**
+Position: **find anything in any coding session, and keep the good ones for life.**
+
+Don't post anything before the first Catlog release is out: the site's download link points to its file.
 
 ---
 
-## 1. The one-liner (use everywhere)
+## 1. The one-liner
 
-> **Claude Code deletes your session history after 30 days. Evertusk keeps the ones you care about — searchable, local, forever.**
+> **You solved this before. Catlog knows where.**
+> Search every Claude Code, Codex, OpenCode and ChatGPT session from one free Mac app.
 
 Short forms:
-- **Never lose a session.**
-- Your Claude Code memory, kept.
-- The keeper for your Claude Code history.
+- Find anything in any coding session.
+- Four tools. One shelf.
+- Every session you've had with an agent, searchable, on your own disk.
 
----
+## 2. What to show
 
-## 2. The shareable hook (this is what spreads)
+A search landing on the exact message. Everyone who uses these tools daily has had the "I know I fixed this in some session" afternoon, so start there and let the search answer it.
 
-Lead with the *loss*, not the feature. Most people don't know the deletion is happening — that surprise is the share trigger.
+1. Type a word you half remember. Results appear from Claude Code, Codex and ChatGPT together.
+2. Open one. It lands on the message.
+3. Press Resume. The session opens in Terminal, in the right folder.
+4. End card: "You solved this before. Catlog knows where."
 
-> **Did you know? Claude Code quietly deletes your session history after 30 days.**
-> Every transcript, every decision, every pasted screenshot — gone. No warning, no undo.
-> I built a free, local app that keeps the sessions you care about before they expire. 👇
-
-Use this verbatim as the opening of the HN comment, the tweet, and the Reddit body. It's a public-service framing, not a sales pitch — that's why it travels.
+15 to 20 seconds, silent, captioned, 1200px wide, under 5MB. Record it on the demo sessions, never on real ones.
 
 ---
 
 ## 3. Show HN
 
-**Title:**
-`Show HN: Evertusk – Claude Code deletes your history after 30 days; keep it`
+**Title:** `Show HN: Catlog – search every Claude Code, Codex and ChatGPT session on your Mac`
 
 **Body:**
 ```
-Claude Code stores every session as a local JSONL file, then deletes them after
-~30 days (cleanupPeriodDays). Most people don't realize it until a session they
-wanted is just... gone — transcript, tool calls, pasted images, all of it.
+I use Claude Code and Codex side by side all day, and I kept losing track of which one I'd
+solved something in. So I built a small Mac app (Tauri, Rust, Svelte) that reads all of
+them and puts the sessions in one searchable library, grouped by project folder.
 
-Evertusk is a small, local desktop app (Tauri + Rust + Svelte) that:
+- One search across every prompt and reply in Claude Code, Codex, OpenCode and the ChatGPT
+  desktop app, opening on the exact message
+- Resume: reopens a session in Terminal or iTerm, in the folder it ran in
+- The whole session, readable: tool calls, subagents, every file changed, tokens and stats
+- Save keeps a full copy in a folder you choose; one switch does it for every new session
+- Export to Markdown from any message onward
 
-- Browses every session across every project, with search and keyboard nav
-- Surfaces things the raw logs bury: mid-turn interrupts, the option you picked
-  in an AskUserQuestion, published artifacts, and fork/branch lineage
-- Lets you Save or bookmark a Claude Code session, which copies it to a local
-  folder so it survives the 30-day cleanup. Bookmarks to expired sessions still open.
-- Reads Codex sessions too, in the same list (browse and search; Save is Claude Code only)
+No account and no server. It goes online to check for updates and to copy your own ChatGPT
+threads, which you can switch off. Free, source available under FSL-1.1-MIT. It isn't signed
+by Apple yet, so the first launch needs one Terminal command, which is on the page.
 
-Everything stays on your machine — no server, no account, nothing uploaded.
-Free and source-available (FSL). macOS build + `brew` coming.
+There's a working demo in the browser: [site]
+Source: https://github.com/IMPrimph/claude-sessions
 
-I'd love feedback on what else you wish you could recover from your Claude Code
-history.
-
-Repo: https://github.com/IMPrimph/claude-sessions
+I'd like to know which tool you'd want on the shelf next.
 ```
 
-Post Tue–Thu, ~8–10am ET. Reply to every comment in the first 2 hours.
+Post Tuesday to Thursday, around 8 to 10am ET. Reply to every comment in the first two hours.
 
 ---
 
-## 4. Reddit (r/ClaudeCode, r/ClaudeAI)
+## 4. Reddit
 
-> **Reframe (important):** the everyday value is *browsing + searching + understanding*
-> your whole Claude Code history — "nothing expires" is the urgency hook, not the whole
-> story. Lead with the **can't-look-back** pain; the 30-day deletion is the kicker.
-
-**What actually works in these subs** (researched 2026-08-21):
+**What works in these subs** (researched 2026-08-21):
 
 | | r/ClaudeCode (~391k) | r/ClaudeAI (~1.1M) |
 |---|---|---|
-| Dominant posts | pain & anger, advice, "Built with Claude" shares | pain & anger, solution requests, self-promo (its own accepted category) |
-| What wins | casual stories/memes; *"I got tired of X so I built Y"* | practical, use-case-first builds; hype gets ignored |
-| Hot keywords | Claude, **Frustrating**, Built, Agent, **Sessions** | Claude, Code, **Tool**, session limits |
-| Self-promo | allowed — use the **"Built with Claude"** flair | allowed but must be **specific & practical**, not a generic announcement |
+| Dominant posts | pain and anger, advice, "Built with Claude" shares | pain and anger, solution requests, self-promo (its own accepted category) |
+| What wins | casual stories; "I got tired of X so I built Y" | practical, use-case-first builds; hype gets ignored |
+| Self-promo | allowed, with the "Built with Claude" flair | allowed, but specific and practical |
 
-Winning format = **"I got tired of \<specific pain\>, so I built \<thing\>"** — a story, not a
-feature dump. Tailor each sub (never paste identical text), disclose it's yours, reply in the
-first 2 hours. Note the space has entrants (ccstat, claude-historian, "Claude Cowork"), so make
-the differentiator explicit: *browse + search + surfaced hidden signal + keep them.*
+A story beats a feature list. Write each post separately, say it's yours, and read the sub's rules first.
 
-### Draft A — r/ClaudeCode (flair: Built with Claude)
+### r/ClaudeCode (flair: Built with Claude)
 
-**Title:**
-`I had ~40 Claude Code sessions rotting in ~/.claude with no way to look back — so I built a desktop app to browse and search all of them`
+**Title:** `I kept re-solving things I'd already solved in an old session, so I built a search for all of them`
 
 **Body:**
 ```
-Claude Code writes every session as JSONL under ~/.claude/projects and... that's it. No way to
-browse them, search across projects, or see what actually happened — and it quietly deletes them
-after ~30 days (cleanupPeriodDays).
+I'd remember fixing something, but not which project, which week, or whether it was Claude
+Code or Codex. The answers were all on my disk as JSONL, just not in a form I could look through.
 
-So I built Evertusk (Tauri/Rust/Svelte, 100% local):
+Catlog reads them and gives you one search over every prompt and reply. Open a result and you're
+on the message. If you want to carry on, Resume reopens the session in Terminal, in the right folder.
 
-- Browse every session across every project; global search + in-session Cmd+F, keyboard nav,
-  handles 500k-token sessions fine
-- Surfaces what the raw logs bury: your mid-turn interrupts, the option you picked in an
-  AskUserQuestion, published artifacts, subagent/workflow transcripts, which files got edited,
-  and fork lineage
-- Save a session -> copied locally so it survives the 30-day cleanup
-- Export to Markdown, bookmarks, dark/light/bright
+It also shows what the raw logs bury: which files a run changed, what each subagent was asked, the
+option you picked in a question, and which sessions were forked from which.
 
-No server, no account, nothing uploaded. Free + source-available. Would love feedback on what else you
-wish you could dig out of your history.
+You can save a full copy of a session to your own disk, or export it as Markdown.
 
-[repo] · [demo]
+Free, no account, nothing uploaded. Mac only for now. There's a demo with made-up sessions you can
+click around in before downloading: [site]
+
+What would you want to search for that this doesn't cover?
 ```
 
-### Draft B — r/ClaudeAI (lead with the use case; deletion is the kicker)
+### r/ClaudeAI
 
-**Title:**
-`I built a free, local app to browse and search your entire Claude Code history (and keep sessions before Claude Code auto-deletes them)`
+**Title:** `Free Mac app: search your Claude Code, Codex and ChatGPT sessions in one place`
 
 **Body:**
 ```
-If you use Claude Code a lot, your whole history lives as JSONL files you can't easily read — and
-it's deleted after ~30 days. I wanted to actually revisit my work: find that session where I
-solved X, see which files a run touched, re-read a subagent's output.
+If you move between Claude Code, Codex and ChatGPT, your history is in three places and none of
+them search the others. Catlog puts them in one library on your Mac, grouped by project.
 
-So I made Evertusk — a desktop app that reads straight from ~/.claude (no cloud, no account):
+What I use it for most:
+- finding the session where I solved something, by any phrase I remember
+- checking which files an agent changed before I open a pull request
+- exporting a session as Markdown to hand to a teammate or another agent
+- keeping full copies of the ones I'll want again
 
-- Search across all sessions and projects; per-session stats (tokens, tools, models)
-- See the stuff the logs hide: mid-turn corrections, the answer you picked in a prompt, artifacts
-  you published, fork lineage
-- Save/bookmark a session so it never expires
-- Free + source-available, everything stays on your machine
-
-[link] · [demo] — feedback welcome.
+No account, nothing uploaded, free. Demo in the browser: [site]
 ```
 
-Replace `[repo]`/`[link]` with the GitHub repo + the Vercel site, and `[demo]` with the demo
-video (now `demo.mp4`, not a GIF). Read each sub's rules first; lead with value, link second.
+---
+
+## 5. X / Twitter
+
+1/ You solved this before. You just can't remember which session it was in. I built a free Mac app that can. [video]
+
+2/ Catlog searches every prompt and reply in Claude Code, Codex, OpenCode and ChatGPT at once, and opens on the exact message.
+
+3/ Press Resume and the session reopens in your terminal, in the folder it ran in.
+
+4/ Save a full copy to your own disk, or export it as Markdown for a teammate or your next agent.
+
+5/ No account, nothing uploaded, nothing locked. More tools are coming. [site]
 
 ---
 
-## 5. X / Twitter thread
+## 6. Checklist
 
-1/ Your Claude Code sessions are being deleted every 30 days. Transcripts, tool
-calls, pasted screenshots — gone, no warning. 🧵
+- [ ] First Catlog release published, and the download link on the site opens it.
+- [ ] Site live at its new address, and the old address redirects to it.
+- [ ] GitHub description, homepage and topics set: `claude-code`, `codex`, `opencode`, `tauri`, `developer-tools`.
+- [ ] README picture shows the new design.
+- [ ] Demo video recorded.
+- [ ] Directories: AlternativeTo, Product Hunt, awesome lists for Claude Code and Codex, Tauri showcase.
+- [ ] Homebrew: its own list has refused apps that aren't notarized since September 2026, so this needs signing first, or our own tap.
 
-2/ I got tired of losing work I wanted to look back on, so I built **Evertusk** — a free, local app that keeps the sessions you care about. [gif]
+## 7. Keeping it honest
 
-3/ Bookmark or Save a session and it's copied to your machine, so it survives the
-cleanup. Even bookmarks to already-expired sessions still open.
-
-4/ It also surfaces what the raw logs bury: mid-turn interrupts, the option you
-picked in a question prompt, published artifacts, fork/branch lineage.
-
-5/ 100% local. No server, no account, nothing uploaded. Free + source-available.
-Grab it 👉 [link] ⭐ if it saves you a session.
-
----
-
-## 6. Demo GIF script (15–20s — the money moment)
-
-The single most persuasive thing is showing a session **coming back from the dead**.
-
-1. (2s) Open app → the amber icon, the grid of projects. Tagline visible.
-2. (3s) Click a session → scroll the conversation, show a pasted screenshot + a
-   code block rendering.
-3. (3s) Hit **Save** in the header → the amber "Saved" state + the pin in the list.
-4. (4s) Cut to Settings → Storage: "1 session · 17 MB · ~/Library/…". Real, local.
-5. (4s) Punchline card: **"Claude Code deletes sessions after 30 days. This one won't."**
-
-Keep it silent, captioned, 1200px wide, <5MB. This GIF goes above the fold on the
-landing page and as the first reply on every launch post.
-
----
-
-## 7. Distribution checklist
-
-- [ ] **Homebrew cask** — `brew install --cask evertusk`. Biggest credibility + discovery win for a dev tool. Do this before the HN post.
-- [ ] Landing page: hero = positioning + demo GIF, real screenshots (theming looks sharp now), one download button.
-- [ ] GitHub repo: README opens with the hook + the GIF + a screenshot; add topics `claude-code`, `tauri`, `developer-tools`.
-- [ ] Add a subtle "⭐ Star on GitHub" nudge in-app (Settings footer or the welcome modal).
-- [ ] Tool directories: There's An AI For That, Awesome-Claude lists, Tauri "made with" showcase.
-
----
-
-## 8. Positioning guardrails (voice)
-
-- Lead with the **loss** ("deletes after 30 days"), resolve with the **keep**.
-- Always say **local / private / free** — it's a real differentiator and a trust builder.
-- Calm-archivist tone: you're the reliable keeper, not a hype machine.
-- Don't imply Anthropic or OpenAI endorsement; "for Claude Code" and "reads Codex" are descriptors, not claims.
+- Lead with finding things. The 30-day cleanup in Claude Code is a setting people can change, so it's a detail beside saving and never the headline.
+- "Free, with nothing locked." No invented prices, user counts or quotes.
+- Command output isn't searched, and cost is shown only for Claude Code and OpenCode. Say so if asked.
+- Say "source available", not "open source".
+- Don't imply that Anthropic, OpenAI or OpenCode endorse it.
+- Other apps do parts of this. Be generous about them in comments.

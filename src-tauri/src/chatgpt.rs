@@ -18,7 +18,7 @@ pub(crate) const FOLDER: &str = "chatgpt";
 /// The project for threads that didn't run in a folder.
 const NO_FOLDER: &str = "ChatGPT";
 const CONVERSATION_API: &str = "https://chatgpt.com/backend-api/conversation/";
-const SIGN_IN_AGAIN: &str = "Open the ChatGPT app to sign in again, and Evertusk will fetch the rest.";
+const SIGN_IN_AGAIN: &str = "Open the ChatGPT app to sign in again, and Catlog will fetch the rest.";
 
 pub(crate) fn is_copy(path: &Path) -> bool {
     path.parent().and_then(|folder| folder.file_name()).is_some_and(|name| name == FOLDER)
@@ -642,7 +642,7 @@ fn expires_at(token: &str) -> Option<i64> {
 }
 
 fn access() -> Result<Access, String> {
-    let missing = || format!("Evertusk couldn't find your ChatGPT sign-in, so threads stored in ChatGPT aren't being fetched. {}", SIGN_IN_AGAIN);
+    let missing = || format!("Catlog couldn't find your ChatGPT sign-in, so threads stored in ChatGPT aren't being fetched. {}", SIGN_IN_AGAIN);
     let auth: Value = codex_home()
         .and_then(|home| fs::read(home.join("auth.json")).ok())
         .and_then(|bytes| serde_json::from_slice(&bytes).ok())
@@ -658,11 +658,14 @@ fn access() -> Result<Access, String> {
     Ok(Access { token: token.to_string(), account: account.to_string() })
 }
 
-/// Written beside its final place and renamed, so a copy is never half there.
-fn save(folder: &Path, thread_id: &str, body: &[u8]) -> Result<(), String> {
+/// Written beside its final place and renamed, so a copy is never half there. The archive is
+/// looked up once no move can be under way: a round of fetching can outlast a move in Settings,
+/// and would otherwise recreate the folder that was moved.
+fn save(archive_root: impl Fn() -> Option<PathBuf>, thread_id: &str, body: &[u8]) -> Result<(), String> {
     let compressed = zstd::encode_all(body, 3).map_err(|compress_error| format!("Cannot compress: {}", compress_error))?;
     let _archive_guard = lock_archive_writes();
-    fs::create_dir_all(folder).map_err(|create_error| format!("Cannot create {}: {}", folder.display(), create_error))?;
+    let folder = archive_root().ok_or("Cannot find the archive folder")?.join(FOLDER);
+    fs::create_dir_all(&folder).map_err(|create_error| format!("Cannot create {}: {}", folder.display(), create_error))?;
     let target = folder.join(format!("{}.json.zst", thread_id));
     let temporary = folder.join(format!("{}.json.zst.{}.tmp", thread_id, std::process::id()));
     if let Err(write_error) = fs::write(&temporary, compressed).and_then(|_| fs::rename(&temporary, &target)) {
@@ -801,7 +804,7 @@ async fn sync_once(archive_root: &Path) -> SyncReport {
         let _ = rustls::crypto::ring::default_provider().install_default();
     }
     let client = match reqwest::Client::builder()
-        .user_agent(concat!("Evertusk/", env!("CARGO_PKG_VERSION")))
+        .user_agent(concat!("Catlog/", env!("CARGO_PKG_VERSION")))
         .timeout(std::time::Duration::from_secs(90))
         .build()
     {
@@ -830,7 +833,7 @@ async fn sync_once(archive_root: &Path) -> SyncReport {
         match response.status().as_u16() {
             200 => match response.bytes().await {
                 Ok(body) if is_conversation(&body, &thread.id) => {
-                    if let Err(problem) = save(&folder, &thread.id, &body) {
+                    if let Err(problem) = save(current_archive_root, &thread.id, &body) {
                         return stopped(problem);
                     }
                 }
@@ -1085,6 +1088,19 @@ mod tests {
         assert!(!needs_fetch(&copy, now - 3600.0), "unchanged since saved");
         assert!(needs_fetch(&copy, now + 3600.0), "changed after saving");
         let _ = fs::remove_dir_all(&folder);
+    }
+
+    #[test]
+    fn a_copy_lands_where_the_archive_is_when_it_is_written() {
+        let archive = std::env::temp_dir().join(format!("cs_chatgpt_move_{}", std::process::id()));
+        let find_archive = || {
+            assert!(ARCHIVE_WRITE_LOCK.try_lock().is_err(), "looked up while no move can be under way");
+            Some(archive.clone())
+        };
+        save(find_archive, "thread", b"{}").unwrap();
+        let saved: Vec<_> = fs::read_dir(archive.join(FOLDER)).unwrap().flatten().map(|entry| entry.file_name()).collect();
+        let _ = fs::remove_dir_all(&archive);
+        assert_eq!(saved, ["thread.json.zst"]);
     }
 
     #[test]

@@ -66,8 +66,11 @@ const LIST_SQL: &str = "select s.id, s.title, s.directory, s.time_created, s.tim
 
 /// Top-level sessions that reached a prompt; helpers belong to their parent.
 pub(crate) fn sessions() -> Vec<SessionInfo> {
-    let Some(database) = database() else { return Vec::new() };
-    query(&database, LIST_SQL)
+    database().map(|database| sessions_in(&database)).unwrap_or_default()
+}
+
+fn sessions_in(database: &Path) -> Vec<SessionInfo> {
+    query(database, LIST_SQL)
         .unwrap_or_default()
         .iter()
         .filter(|row| row["prompts"].as_u64().unwrap_or(0) > 0 && valid_id(text_field(row, "id")))
@@ -90,7 +93,7 @@ pub(crate) fn sessions() -> Vec<SessionInfo> {
                 conversation_count: row["prompts"].as_u64().unwrap_or(0),
                 git_branch: None,
                 forked_from_session_id: None,
-                jsonl_path: session_path(&database, id),
+                jsonl_path: session_path(database, id),
                 chatgpt_url: None,
             }
         })
@@ -364,10 +367,80 @@ fn session_from(messages: &[(String, Value)]) -> CodexSession {
     session
 }
 
-/// Sessions with every word in their name, folder or messages, newest first. The database
-/// narrows it to sessions whose text holds the words; only those are read.
-pub(crate) fn search(query_words: &[&str], is_stale: &(dyn Fn() -> bool + Sync)) -> Vec<GlobalSearchResult> {
-    let Some(database) = database() else { return Vec::new() };
+/// The session's copy in its archive folder.
+pub(super) fn saved_copy(folder: &Path) -> Option<SessionInfo> {
+    let database = folder.join(COPY_NAME);
+    database.exists().then(|| sessions_in(&database)).and_then(|sessions| sessions.into_iter().next())
+}
+
+/// Named like the original, so everything that opens a session by path opens the copy too.
+const COPY_NAME: &str = "opencode.db";
+
+/// Copy one session, its helpers and theirs into a small database of the same shape. Built under
+/// another name and moved into place, so an interrupted save leaves the last good copy.
+pub(super) fn save_copy(source: &Path, folder: &Path) -> Result<(), String> {
+    let (database, id) = split(source).ok_or_else(|| "Not an OpenCode session".to_string())?;
+    let updated = |database: &Path| -> Option<i64> {
+        query(database, &format!("select time_updated from session_v2 where id = '{}'", id)).ok()?.first()?["time_updated"].as_i64()
+    };
+    let destination = folder.join(COPY_NAME);
+    let live_update = updated(&database).ok_or_else(|| "OpenCode no longer has this session".to_string())?;
+    if destination.exists() && updated(&destination) == Some(live_update) {
+        return Ok(());
+    }
+    let has_parts = !query(&database, "select 1 from sqlite_master where type = 'table' and name = 'session_part'")?.is_empty();
+    let building = folder.join("opencode-copy.tmp");
+    // A database OpenCode has closed can only be opened as a file nothing will change; see `query`.
+    let mut problem = String::new();
+    for mode in ["mode=ro", "immutable=1"] {
+        let _ = fs::remove_file(&building);
+        let family = format!(
+            "with recursive family(id) as (select '{}' union select s.id from live.session_v2 s join family on s.parent_id = family.id)",
+            id
+        );
+        let mut sql = format!(
+            "attach 'file:{}?{}' as live; begin; \
+             create table session_v2 as {family} select * from live.session_v2 where id in (select id from family); \
+             create table session_message as {family} select * from live.session_message where session_id in (select id from family);",
+            uri_path(&database).replace('\'', "''"),
+            mode
+        );
+        if has_parts {
+            sql.push_str(&format!(" create table session_part as {family} select * from live.session_part where session_id in (select id from family);"));
+        }
+        sql.push_str(" commit;");
+        // An empty URI query is enough to have sqlite3 read the attached name as one too.
+        let output = std::process::Command::new("/usr/bin/sqlite3")
+            .arg("-bail")
+            .arg(format!("file:{}?mode=rwc", uri_path(&building)))
+            .arg(&sql)
+            .output()
+            .map_err(|run_error| format!("Couldn't run sqlite3: {}", run_error))?;
+        if output.status.success() && updated(&building).is_some() {
+            return fs::rename(&building, &destination).map_err(|move_error| format!("Couldn't keep the copy: {}", move_error));
+        }
+        problem = String::from_utf8_lossy(&output.stderr).trim().to_string();
+    }
+    let _ = fs::remove_file(&building);
+    Err(format!("Couldn't copy this session out of OpenCode: {}", problem))
+}
+
+/// Sessions with every word in their name, folder or messages, newest first. Saved copies are
+/// searched when OpenCode no longer has the session.
+pub(crate) fn search(query_words: &[&str], archived: &[SessionInfo], is_stale: &(dyn Fn() -> bool + Sync)) -> Vec<GlobalSearchResult> {
+    let live = database();
+    let mut results = live.as_deref().map(|database| search_in(database, query_words, is_stale)).unwrap_or_default();
+    let live_ids: HashSet<String> = live.as_deref().map(sessions_in).unwrap_or_default().into_iter().map(|session| session.session_id).collect();
+    for session in archived.iter().filter(|session| session.tool == "opencode" && !live_ids.contains(&session.session_id)) {
+        if let Some((database, _)) = split(Path::new(&session.jsonl_path)) {
+            results.extend(search_in(&database, query_words, is_stale));
+        }
+    }
+    results
+}
+
+/// The database narrows it to sessions whose text holds the words; only those are read.
+fn search_in(database: &Path, query_words: &[&str], is_stale: &(dyn Fn() -> bool + Sync)) -> Vec<GlobalSearchResult> {
     let contains_all = |text: &str| {
         let lowered = text.to_lowercase();
         query_words.iter().all(|word| lowered.contains(word))
@@ -386,11 +459,11 @@ pub(crate) fn search(query_words: &[&str], is_stale: &(dyn Fn() -> bool + Sync))
                 "select distinct session_id from session_message where type in ('user', 'assistant') and {conditions} \
                  union select distinct session_id from session_part where type = 'text' and {conditions}"
             );
-            query(&database, &sql).ok().map(|rows| rows.iter().map(|row| text_field(row, "session_id").to_string()).collect())
+            query(database, &sql).ok().map(|rows| rows.iter().map(|row| text_field(row, "session_id").to_string()).collect())
         })
         .flatten();
     let mut results = Vec::new();
-    for session in sessions() {
+    for session in sessions_in(database) {
         if is_stale() {
             return Vec::new();
         }
@@ -504,6 +577,21 @@ mod tests {
         let helpers = subagents(Path::new(&session_path(&database, "ses_new")));
         assert_eq!(helpers.len(), 1);
         assert_eq!((helpers[0].agent_id.as_str(), helpers[0].agent_type.as_deref(), helpers[0].description.as_deref()), ("ses_kid", Some("explore"), Some("Map it")));
+        // A copy holds the session and its helper, and nothing else.
+        let archive = folder.join("archive 'quoted'");
+        fs::create_dir_all(&archive).unwrap();
+        save_copy(Path::new(&session_path(&database, "ses_new")), &archive).unwrap();
+        let copy = saved_copy(&archive).unwrap();
+        assert_eq!((copy.session_id.as_str(), copy.ai_title.as_deref(), copy.conversation_count), ("ses_new", Some("New style"), 1));
+        assert_eq!(parse_session(Path::new(&copy.jsonl_path)).unwrap().events.len(), 3);
+        assert_eq!(subagents(Path::new(&copy.jsonl_path)).len(), 1);
+        assert_eq!(sessions_in(&archive.join(COPY_NAME)).len(), 1, "another session came along");
+        // Working on the session makes the copy stale, and saving again refreshes it.
+        let more = "insert into session_message values ('m5', 'ses_new', 'user', 3, 3, '{\"text\":\"and again\"}'); update session_v2 set time_updated = 9 where id = 'ses_new';";
+        assert!(std::process::Command::new("/usr/bin/sqlite3").arg(&database).arg(more).status().unwrap().success());
+        save_copy(Path::new(&session_path(&database, "ses_new")), &archive).unwrap();
+        assert_eq!(saved_copy(&archive).unwrap().conversation_count, 2);
+        assert_eq!(search_in(&archive.join(COPY_NAME), &["again"], &|| false).len(), 1);
         let meta = meta(Path::new(&session_path(&database, "ses_kid"))).unwrap();
         assert_eq!((meta.cwd.as_str(), meta.parent_id.as_deref()), ("/work", Some("ses_new")));
         let _ = fs::remove_dir_all(&folder);

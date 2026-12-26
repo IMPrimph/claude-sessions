@@ -11,6 +11,7 @@ import base64
 import json
 import os
 import re
+import sqlite3
 import subprocess
 import tempfile
 import uuid
@@ -143,8 +144,9 @@ class Claude:
 class Codex:
     """One Codex session, written as a rollout under ~/.codex/sessions."""
 
-    def __init__(self, name, project, branch, ago):
+    def __init__(self, name, project, branch, ago, title=None):
         self.id, self.clock, self.calls, self.tokens = stable_id(name), ANCHOR - ago, 0, 16000
+        self.title = title
         self.started = self.clock
         self.lines = []
         self.line("session_meta", {"id": self.id, "cwd": f"{CODE}/{project}", "git": {"branch": branch}, "source": "cli", "cli_version": "0.80.0", "timestamp": iso(self.clock)}, 0)
@@ -191,7 +193,61 @@ class Codex:
         folder.mkdir(parents=True, exist_ok=True)
         path = folder / f"rollout-{moment.strftime('%Y-%m-%dT%H-%M-%S')}-{self.id}.jsonl"
         path.write_text(jsonl(self.lines))
+        if self.title:
+            with (home / ".codex/session_index.jsonl").open("a") as index:
+                index.write(jsonl([{"id": self.id, "thread_name": self.title}]))
         return path
+
+
+class ChatGPT(Codex):
+    """A thread stored in ChatGPT. The app turns these into the same events as a Codex session, so
+    here one is a rollout that `main` marks as ChatGPT's."""
+
+
+class OpenCode:
+    """One OpenCode session, as rows in its database."""
+
+    def __init__(self, name, project, ago, title, model):
+        self.id = "ses_" + stable_id(name).replace("-", "")[:20]
+        self.project, self.title, self.model, self.clock = project, title, model, ANCHOR - ago
+        self.started, self.rows, self.parts = self.clock, [], []
+
+    def millis(self, seconds=0):
+        self.clock += timedelta(seconds=seconds)
+        return int(self.clock.timestamp() * 1000)
+
+    def you(self, text, seconds=30):
+        self.rows.append(("user", self.millis(seconds), {"text": text}))
+        return self
+
+    def tool(self, name, tool_input, output):
+        self.parts.append({"type": "tool", "id": f"call_{len(self.rows)}_{len(self.parts)}", "name": name,
+                           "state": {"status": "completed", "input": tool_input, "content": [{"type": "text", "text": output}], "metadata": {"exit": 0}}})
+        return self
+
+    def shell(self, command, output):
+        return self.tool("bash", {"command": command}, output)
+
+    def edit(self, path, old, new):
+        return self.tool("edit", {"filePath": f"{CODE}/{self.project}/{path}", "oldString": old, "newString": new}, "Edited")
+
+    def says(self, text, seconds=20):
+        created = self.millis(seconds)
+        content, self.parts = [*self.parts, {"type": "text", "text": text}], []
+        self.rows.append(("assistant", created, {"model": {"providerID": "opencode", "id": self.model}, "time": {"created": created, "completed": created + 9000}, "cost": 0.0041 * len(content),
+                          "tokens": {"input": 5200, "output": 380 * len(content), "reasoning": 90, "cache": {"read": 9400, "write": 800}}, "content": content}))
+        return self
+
+    def write_to(self, home):
+        path = home / ".local/share/opencode/opencode.db"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with sqlite3.connect(path) as database:
+            database.execute("create table if not exists session_v2 (id text primary key, parent_id text, title text, agent text, directory text, time_created integer, time_updated integer, time_archived integer)")
+            database.execute("create table if not exists session_message (id text primary key, session_id text, type text, seq integer, time_created integer, data text)")
+            database.execute("insert into session_v2 values (?, null, ?, 'build', ?, ?, ?, null)", (self.id, self.title, f"{CODE}/{self.project}", int(self.started.timestamp() * 1000), self.millis()))
+            for sequence, (kind, created, data) in enumerate(self.rows):
+                database.execute("insert into session_message values (?, ?, ?, ?, ?, ?)", (f"msg_{self.id}_{sequence}", self.id, kind, sequence, created, json.dumps({"time": {"created": created}, **data})))
+        return Path(f"{path}#{self.id}")
 
 
 WEBHOOK = """export async function handlePaymentWebhook(event: PaymentEvent) {
@@ -327,9 +383,169 @@ def old_migration():
     return session
 
 
+def nightly_export():
+    """The one that's running while you look around."""
+    session = Claude("nightly-export", "data-pipeline", "fix/export-memory", timedelta(minutes=6), "Nightly export runs out of memory")
+    session.you("The nightly export got killed again at 3am. It's the big customers. Can it stop loading everything at once?")
+    session.bash("grep -h 'Killed' logs/export/*.log | tail -3", "03:12:44 export[991] Killed (rss 15.8 GB)\n03:11:02 export[874] Killed (rss 15.7 GB)\n03:14:20 export[902] Killed (rss 15.9 GB)")
+    session.read("jobs/export.py", "rows = list(cursor.fetchall())\nwriter.write_table(to_table(rows))")
+    session.says("`fetchall` pulls every row into memory before writing any of them. I'll read 50,000 rows at a time and write each batch as it arrives.")
+    session.edit("jobs/export.py", "rows = list(cursor.fetchall())\nwriter.write_table(to_table(rows))", "while rows := cursor.fetchmany(50_000):\n    writer.write_table(to_table(rows))")
+    session.bash("python -m jobs.export --customer largest --dry-run", "peak rss 412 MB\nrows 48,220,113")
+    session.says("Peak memory went from 15.8 GB to 412 MB on the largest customer. I'm running the full set against staging now.")
+    return session
+
+
+def rate_limit():
+    session = Claude("rate-limit", "checkout-api", "feat/rate-limit", timedelta(days=5, hours=3), "Rate limit the public API")
+    session.you("Someone is hammering /v1/orders. Add a rate limit per API key, and make sure the error tells people when to retry.")
+    session.read("src/http/middleware.ts", "export const middleware = [requestId, authenticate, parseBody];")
+    session.write("src/http/rate-limit.ts", "export async function rateLimit(request: Request, next: Next) {\n  const { allowed, retryAfter } = await limiter.take(request.apiKey);\n  if (!allowed) return tooManyRequests(retryAfter);\n  return next(request);\n}\n")
+    session.edit("src/http/middleware.ts", "authenticate, parseBody", "authenticate, rateLimit, parseBody")
+    session.bash("npm test -- rate-limit", "FAIL src/http/rate-limit.test.ts\n  ✕ sends Retry-After in whole seconds (18 ms)\n    Expected: 2, received: 1.62", is_error=True)
+    session.edit("src/http/rate-limit.ts", "tooManyRequests(retryAfter)", "tooManyRequests(Math.ceil(retryAfter))")
+    session.bash("npm test -- rate-limit", "Tests: 4 passed, 4 total")
+    session.says("Each API key now gets 100 requests a minute. Past that, the reply is a 429 with a `Retry-After` header in whole seconds. All 4 tests pass.")
+    return session
+
+
+def offline_drafts():
+    session = Claude("offline-drafts", "mobile-app", "fix/drafts", timedelta(days=10, hours=5), "Offline drafts keep disappearing")
+    session.you("Two people lost a draft after going through a tunnel. Where do they go?")
+    session.bash("grep -rn 'clearDrafts' src", "src/sync/queue.ts:41:    await clearDrafts();")
+    session.read("src/sync/queue.ts", "try {\n  await upload(drafts);\n} finally {\n  await clearDrafts();\n}")
+    session.says("Drafts are cleared in a `finally`, so they go whether or not the upload worked.")
+    session.edit("src/sync/queue.ts", "} finally {\n  await clearDrafts();\n}", "  await clearDrafts();\n} catch (uploadError) {\n  await retryLater(uploadError);\n}")
+    session.says("Drafts are only cleared after the server confirms them. A failed upload keeps them and tries again when the connection returns.")
+    return session
+
+
+def focus_rings():
+    session = Claude("focus-rings", "design-system", "main", timedelta(days=2, hours=6), "Focus rings vanish in high contrast mode")
+    session.you("In Windows high contrast mode you can't see which button is focused.")
+    session.read("src/button.css", ".button:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--ring); }")
+    session.says("High contrast mode drops shadows, and the ring is a shadow. A transparent outline fixes it: invisible normally, and that mode paints it in.")
+    session.edit("src/button.css", "outline: none;", "outline: 2px solid transparent;")
+    session.says("Fixed in the button and the seven other components that used the same pattern.")
+    return session
+
+
+def spacing_tokens():
+    session = Claude("spacing-tokens", "design-system", "main", timedelta(days=19), "One scale for spacing and type")
+    session.you("We have 41 different padding values. Get us to one scale.")
+    session.bash("grep -rhoE 'padding: [0-9]+px' src | sort | uniq -c | sort -rn | head -4", "  88 padding: 16px\n  61 padding: 8px\n  40 padding: 12px\n  22 padding: 15px")
+    session.says("Eight steps cover 94% of what's there. The rest are one-pixel differences like 15px and 17px, which nobody chose on purpose.")
+    session.write("src/tokens/space.css", ":root {\n  --space-1: 4px;\n  --space-2: 8px;\n  --space-3: 12px;\n  --space-4: 16px;\n}\n")
+    session.says("The scale is in, and 212 values now use it.")
+    return session
+
+
+def loader_dedupe():
+    session = Codex("loader-dedupe", "data-pipeline", "main", timedelta(days=3, hours=1), "Drop duplicate events in the loader")
+    session.you("Daily active users jumped 9% overnight and I don't believe it.")
+    session.shell("psql -c 'select count(*), count(distinct event_id) from events_today'", "  count  |  count\n---------+---------\n 2180443 | 1998210")
+    session.says("Your instinct is right: 182,233 events were loaded twice. The loader restarted at 02:10 and read the last file again.")
+    session.patch("*** Begin Patch\n*** Update File: jobs/load.sql\n@@\n-insert into events select * from staging;\n+insert into events select * from staging on conflict (event_id) do nothing;\n*** End Patch")
+    session.says("Repeats are now ignored by event ID. Daily active users are up 0.4%, not 9%.")
+    return session
+
+
+def icon_build():
+    session = Codex("icon-build", "design-system", "feat/icons", timedelta(days=7, hours=2), "Build every icon from one source file")
+    session.you("Designers export 60 icons by hand every time. Can the build do it?")
+    session.shell("ls icons | wc -l", "61")
+    session.patch("*** Begin Patch\n*** Add File: scripts/icons.mjs\n+import { optimize } from 'svgo';\n+for (const icon of await readSprite('icons.svg')) await writeIcon(icon.name, optimize(icon.svg).data);\n*** End Patch")
+    session.shell("node scripts/icons.mjs", "61 icons written, 38% smaller")
+    session.says("One command now writes all 61 icons from a single file. They came out 38% smaller too.")
+    return session
+
+
+def vim_theme():
+    session = Codex("vim-theme", "dotfiles", "main", timedelta(days=20), "Match the vim and terminal colors")
+    session.you("Vim and my terminal have slightly different blacks and it's driving me mad.")
+    session.shell("grep -rn 'background' .vimrc .config/ghostty/config", ".vimrc:12:set background=dark\n.config/ghostty/config:3:background = 000000")
+    session.patch("*** Begin Patch\n*** Update File: .vimrc\n@@\n-set background=dark\n+set background=dark\n+highlight Normal guibg=NONE ctermbg=NONE\n*** End Patch")
+    session.says("Vim no longer paints its own background, so the terminal's black shows through. They can't drift apart now.")
+    return session
+
+
+def support_note():
+    session = ChatGPT("support-note", "checkout-api", "main", timedelta(days=1, hours=1), "Explain the double charge to support")
+    session.you("Explain to a support team, in four sentences and no jargon, why some customers were charged twice and why it can't happen again.")
+    session.says("When someone pays, our payment provider sends us a message to confirm it. If we're slow to answer, they send the same message again, and we were treating the second one as a new payment. We now keep a list of messages we've already handled and ignore repeats. Everyone affected is on the refund list, and nobody needs to contact us to get their money back.")
+    session.you("Good. Now a one-line version for the status page")
+    session.says("Some customers were charged twice for one order. The cause is fixed, and refunds are on their way.")
+    return session
+
+
+def tier_names():
+    session = ChatGPT("tier-names", "marketing-site", "main", timedelta(days=2, hours=2), "Names for the pricing tiers")
+    session.you("We have Basic, Pro and Enterprise. Everyone does. Suggest names that say who each plan is for.")
+    session.says("Name them after the size of the job:\n\n- **Solo**, for one person\n- **Team**, for a group that shares work\n- **Company**, for when security and billing get involved\n\nPeople can pick theirs without reading the table.")
+    return session
+
+
+def warehouse_plan():
+    session = ChatGPT("warehouse-plan", "data-pipeline", "main", timedelta(days=15), "Plan the warehouse move")
+    session.you("We're moving 4 TB from Redshift to BigQuery. What order should I do it in, and what usually goes wrong?")
+    session.says("Move the tables nothing else reads first, then work inwards.\n\n1. Copy the raw tables and compare row counts.\n2. Run both warehouses side by side for two weeks.\n3. Point dashboards across one team at a time.\n4. Keep the old one read-only for a month.\n\nWhat usually goes wrong is dates: the two treat time zones differently, so compare daily totals and not only counts.")
+    return session
+
+
+def orders_query():
+    session = OpenCode("orders-query", "checkout-api", timedelta(days=2, hours=8), "Speed up the orders list", "deepseek-v4.1-flash")
+    session.you("The orders page takes 4 seconds for big shops. Which query is it?")
+    session.shell("psql -c 'explain analyze select * from orders where shop_id = 88 order by created_at desc limit 50'", "Seq Scan on orders (actual time=0.02..3811.40 rows=50)")
+    session.says("There's no index on shop and date together, so it reads the whole table and sorts it.")
+    session.you("add it")
+    session.tool("write", {"filePath": f"{CODE}/checkout-api/migrations/0043_orders_index.sql", "content": "create index concurrently orders_shop_created on orders (shop_id, created_at desc);\n"}, "Wrote file")
+    session.says("The same query now takes 3 ms. The index builds concurrently, so it won't block orders while it runs.")
+    return session
+
+
+def release_notes():
+    session = OpenCode("release-notes", "mobile-app", timedelta(days=4, hours=6), "Write the 4.2 release notes", "kimi-k3")
+    session.you("Write release notes for 4.2 from the commits. Plain words, nothing internal.")
+    session.shell("git log --oneline v4.1..v4.2 | wc -l", "63")
+    session.says("**What's new in 4.2**\n\n- Drafts survive a lost connection\n- Sign in with a passkey\n- Photos upload twice as fast\n\nI left out 48 commits that nobody outside the team would notice.")
+    return session
+
+
+def date_library():
+    session = OpenCode("date-library", "marketing-site", timedelta(days=8, hours=3), "Remove the date library", "glm-5.2")
+    session.you("We ship 70 KB of date library to print one date. Get rid of it.")
+    session.shell("grep -rln 'dayjs' src", "src/components/PostDate.astro")
+    session.edit("src/components/PostDate.astro", "dayjs(post.date).format('D MMMM YYYY')", "new Intl.DateTimeFormat('en-GB', { dateStyle: 'long' }).format(post.date)")
+    session.shell("npm remove dayjs && npm run build", "Completed in 1.9s. 14 pages built.")
+    session.says("Gone. The browser formats dates by itself, and it was only used in one place.")
+    return session
+
+
+def august_backfill():
+    session = OpenCode("august-backfill", "data-pipeline", timedelta(days=11, hours=2), "Backfill the missing August days", "deepseek-v4.1-flash")
+    session.you("August 9 to 12 are empty in the revenue table. Fill them without touching the days around them.")
+    session.shell("python -m jobs.revenue --from 2026-08-09 --to 2026-08-12 --dry-run", "4 partitions, 118,402 rows, 0 outside the range")
+    session.says("The dry run writes exactly those four days. Running it for real.")
+    session.shell("python -m jobs.revenue --from 2026-08-09 --to 2026-08-12", "4 partitions written")
+    session.says("All four days are filled, and the totals either side haven't changed.")
+    return session
+
+
+def git_aliases():
+    session = OpenCode("git-aliases", "dotfiles", timedelta(days=26), "Keep only the git aliases I use", "kimi-k3")
+    session.you("I have about 50 git aliases. Work out which ones I use and delete the rest.")
+    session.shell("grep -oE '^git [a-z]+' ~/.zsh_history | sort | uniq -c | sort -rn | head -3", " 812 git st\n 640 git co\n 377 git lg")
+    session.says("You use nine. I kept those and moved the rest to `.gitaliases.old` in case one is missed.")
+    return session
+
+
 def main():
     double = double_charge()
-    sessions = [double, idempotency_fork(double), retry_review(), pricing_page(), hero_jump(), flaky_login(), push_tokens(), shell_aliases(), old_migration()]
+    running = nightly_export()
+    kept = [double, spacing_tokens(), warehouse_plan()]
+    sessions = [*kept, idempotency_fork(double), retry_review(), pricing_page(), hero_jump(), flaky_login(), push_tokens(), shell_aliases(),
+                running, rate_limit(), offline_drafts(), focus_rings(), loader_dedupe(), icon_build(), vim_theme(), support_note(), tier_names(),
+                orders_query(), release_notes(), date_library(), august_backfill(), git_aliases(), old_migration()]
     saved_only = sessions[-1]
     with tempfile.TemporaryDirectory() as temporary:
         home = Path(temporary).resolve()
@@ -337,20 +553,24 @@ def main():
         dumps = home / "dumps"
         dumps.mkdir()
         subprocess.run(["cargo", "run", "--quiet", "--example", "dump_sessions", "--", str(dumps), *map(str, paths)],
-                       cwd=REPO / "src-tauri", check=True, env={**os.environ, "HOME": str(home), "CODEX_HOME": str(home / ".codex"),
+                       cwd=REPO / "src-tauri", check=True, env={**os.environ, "HOME": str(home), "CODEX_HOME": str(home / ".codex"), "XDG_DATA_HOME": str(home / ".local/share"),
                             "CARGO_HOME": os.environ.get("CARGO_HOME", str(Path.home() / ".cargo")), "RUSTUP_HOME": os.environ.get("RUSTUP_HOME", str(Path.home() / ".rustup"))})
         listed = json.loads((dumps / "_listed.json").read_text())
         projects = json.loads((dumps / "_projects.json").read_text())
-        details = {path.as_posix(): json.loads((dumps / f"{path.stem}.json").read_text()) for path in paths}
+        details = {path.as_posix(): json.loads((dumps / f"{path.name.rpartition('#')[2] if '#' in path.name else path.stem}.json").read_text()) for path in paths}
+        in_chatgpt = {session.id for session in sessions if isinstance(session, ChatGPT)}
         for session in listed:
             session["last_written"] = session["modified"]
+            if session["session_id"] in in_chatgpt:
+                session["chatgpt_url"] = f"https://chatgpt.com/c/{session['session_id']}"
         # These folders are made up too, so the check for moved folders must not flag them.
         for project in projects:
             project["folder_exists"] = True
         # The saved-only session isn't in Claude Code's history any more, so it counts for no project.
         saved_project = next(session["project_path"] for session in listed if session["session_id"] == saved_only.id)
         next(project for project in projects if project["project_path"] == saved_project)["session_count"] -= 1
-        data = {"anchor": iso(ANCHOR), "sessions": listed, "projects": projects, "details": details, "saved_only": saved_only.id}
+        data = {"anchor": iso(ANCHOR), "sessions": listed, "projects": projects, "details": details, "saved_only": saved_only.id,
+                "saved": [session.id for session in kept if not isinstance(session, ChatGPT)], "running": running.id}
         text = json.dumps(data, separators=(",", ":")).replace(str(home), "/Users/alex")
     (REPO / "src/demoData.json").write_text(text + "\n")
     print(f"{len(listed)} sessions, {len(projects)} projects, {len(text) // 1024} KB")

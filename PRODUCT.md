@@ -29,15 +29,15 @@ One local history across agent tools, faithful to the raw transcripts. An agent 
 
 ## Capabilities and Constraints
 
-- Current: browse and search sessions; full conversation with thinking, tool input and output, plans, recaps, questions, artifacts, shell commands, hooks and errors; subagent and workflow transcripts; file diffs; session stats; save/archive; message bookmarks; Markdown export; dark, light and bright themes; keyboard shortcuts; auto-update.
-- Tool coverage differs. Cost exists only for Claude Code (from its own records). Codex thinking is often encrypted, and Codex records tokens but no cost. Saving a copy applies only to Claude Code sessions. Never imply a tool has data it doesn't.
+- Current: browse and search sessions; full conversation with thinking, tool input and output, plans, recaps, questions, artifacts, shell commands, hooks and errors; subagent and workflow transcripts; file diffs; session stats; save/archive, by hand or automatically; resume in a terminal; message bookmarks; Markdown export; dark, light and bright themes; keyboard shortcuts; auto-update.
+- Tool coverage differs. Cost exists only for Claude Code and OpenCode (from their own records). Codex thinking is often encrypted, and Codex records tokens but no cost. Claude Code, Codex and OpenCode sessions can be saved in full; ChatGPT threads are copied automatically. Never imply a tool has data it doesn't.
 - Transcript formats are undocumented and change often. `scripts/audit_transcripts.py` guards fidelity.
 - Stack: Tauri 2, Rust, Svelte 5, TypeScript. Local-only network policy apart from the updater and chatgpt.com (for threads stored there); a strict CSP.
 - Undecided: PDF export, pricing, team features, app signing timing.
 
 ## Brand Commitments
 
-The name Evertusk and the amber elephant mark stay. Always state that it isn't affiliated with or endorsed by Anthropic; apply the same care to OpenAI.
+The name is Catlog and the mark is a ginger cat's head (renamed from Evertusk on 2026-12-26). It is free, with nothing locked, and has a coffee link. Always state that it isn't affiliated with or endorsed by Anthropic; apply the same care to OpenAI.
 
 ## Evidence on Hand
 

@@ -2,9 +2,9 @@
 set -euo pipefail
 
 REPO="IMPrimph/claude-sessions"
-APP_NAME="Evertusk"
-# Installs from before the rename used this bundle name; replace it instead of leaving two apps.
-LEGACY_APP_NAME="Claude Sessions"
+APP_NAME="Catlog"
+# Earlier releases used these bundle names; replace them instead of leaving two apps.
+LEGACY_APP_NAMES=("Claude Sessions" "Evertusk")
 
 echo "=== $APP_NAME - Installer ==="
 echo ""
@@ -56,7 +56,15 @@ curl -L --progress-bar -o "$DMG_PATH" "$DOWNLOAD_URL"
 echo "Installing..."
 MOUNT_POINT=$(hdiutil attach "$DMG_PATH" -nobrowse | tail -1 | awk -F'\t' '{print $NF}')
 
-rm -rf "/Applications/$APP_NAME.app" "/Applications/$LEGACY_APP_NAME.app"
+if [ ! -d "$MOUNT_POINT/$APP_NAME.app" ]; then
+  hdiutil detach "$MOUNT_POINT" -quiet
+  echo "Error: this release doesn't contain $APP_NAME.app. Nothing was changed."
+  exit 1
+fi
+
+for bundle_name in "$APP_NAME" "${LEGACY_APP_NAMES[@]}"; do
+  rm -rf "/Applications/$bundle_name.app"
+done
 
 cp -r "$MOUNT_POINT/$APP_NAME.app" /Applications/
 

@@ -1,21 +1,36 @@
 ---
 import Base from '../layouts/Base.astro'
-import { AUTHOR, DOWNLOAD_MAC, GITHUB_URL, INSTALLS, OG_IMAGE, SITE, VERSION } from '../site'
+import Lamp from '../art/lamp.svg'
+import Cat from '../art/cat.svg'
+import Diff from '../art/diff.svg'
+import Kittens from '../art/kittens.svg'
+import Flap from '../art/flap.svg'
+import Box from '../art/box.svg'
+import Peek from '../art/peek.svg'
+import { AUTHOR, COFFEE_URL, DOWNLOAD_MAC, GITHUB_URL, OG_IMAGE, SITE, VERSION } from '../site'
 
-const title = "Evertusk: every Claude Code and Codex session, in one place"
-const description = "Find past work across every Claude Code and Codex session. Search every message, see what changed, and keep what would expire. Free, local Mac app."
+const title = "Catlog: find anything in any AI coding session"
+const description = "Search every Claude Code, Codex, OpenCode and ChatGPT session from one free Mac app. Read it, resume it, export it, and keep it on your own disk for good."
 
 const structuredData = {
   "@context": "https://schema.org",
   "@graph": [
-    { "@type": "WebSite", name: "Evertusk", url: SITE + "/", description },
+    { "@type": "WebSite", name: "Catlog", url: SITE + "/", description },
     {
       "@type": "SoftwareApplication",
-      name: "Evertusk",
+      name: "Catlog",
+      alternateName: "Evertusk",
       applicationCategory: "DeveloperApplication",
       operatingSystem: "macOS 12 or later",
       url: SITE + "/",
-      description: "A free Mac app for finding past work across Claude Code and Codex sessions: searchable, local, and kept after they would expire.",
+      description,
+      featureList: [
+        "Search every prompt and reply across Claude Code, Codex, OpenCode and ChatGPT",
+        "Read whole sessions with tool calls, subagents, file changes and stats",
+        "Resume a session in Terminal or iTerm",
+        "Save full copies of sessions to your own disk",
+        "Export sessions as Markdown",
+      ],
       image: OG_IMAGE,
       screenshot: `${SITE}/demo-poster.webp`,
       downloadUrl: DOWNLOAD_MAC,
@@ -29,168 +44,416 @@ const structuredData = {
   ],
 }
 
-const features = [
-  {
-    title: "One history across your tools",
-    description: "Claude Code and Codex sessions sit in one list, grouped by the folder you worked in. Each row shows its tool's icon, so you can tell them apart at a glance.",
-  },
-  {
-    title: "Search every word",
-    description: "Find that fix from last month by what you remember: a title, an error, something you typed. Search looks through every message in every session.",
-  },
-  {
-    title: "The whole session, as it happened",
-    description: "Thinking, tool calls and their output, subagents, pasted images, plans, the moment you interrupted, the option you picked when asked. Not a summary.",
-  },
-  {
-    title: "What it did, at a glance",
-    description: "Every file a session changed with its edits, every agent it started, and how long it took and how many tokens it used.",
-  },
-  {
-    title: "Keep what would expire",
-    description: "Claude Code deletes sessions after 30 days by default. Save one and Evertusk keeps a full copy, with its images. Export any session to Markdown.",
-  },
-  {
-    title: "Stays on your Mac",
-    description: "Reads ~/.claude and ~/.codex directly. No account, no server, nothing uploaded. It asks the internet only for app updates and, from chatgpt.com, your own threads stored in ChatGPT.",
-  },
+// The books on the shelf. `words` is what the search box above them matches.
+const books = [
+  { title: "Rebuild the pricing page", date: "25 Dec", cloth: "#a94a28", tall: 244, words: "rebuild the pricing page claude code" },
+  { title: "Webhook retries", date: "24 Dec", cloth: "#ac562a", tall: 214, words: "webhook retries double charge claude code", phone: true },
+  { title: "Zsh startup time", date: "14 Dec", cloth: "#8a3a5e", tall: 222, words: "zsh startup time dotfiles opencode", phone: true },
+  { title: "Login on slow networks", date: "10 Dec", cloth: "#8f3b20", tall: 238, words: "login on slow networks timeout claude code", phone: true },
+  { title: "Passkeys", date: "2 Dec", cloth: "#414b95", tall: 190, words: "passkeys codex" },
+  { title: "Postgres upgrade", date: "28 Nov", cloth: "#1d6f65", tall: 234, words: "postgres upgrade sql chatgpt" },
+  { title: "Fix the flaky test", date: "19 Nov", cloth: "#38428a", tall: 234, words: "fix the flaky test codex" },
+  { title: "Image worker leak", date: "6 Nov", cloth: "#a94a28", tall: 234, words: "image worker memory leak claude code" },
+  { title: "Dark mode pass", date: "30 Oct", cloth: "#742f4e", tall: 234, words: "dark mode pass css opencode" },
+  { title: "Slow CI build", date: "11 Oct", cloth: "#2d3673", tall: 234, words: "slow ci build codex" },
+  { title: "Push notifications", date: "2 Sep", cloth: "#ac562a", tall: 234, words: "push notifications android claude code" },
+  { title: "Why webhooks fire twice", date: "20 Aug", cloth: "#185c54", tall: 240, words: "why webhooks fire twice chatgpt", phone: true },
+  { title: "Shrink the Docker image", date: "9 Aug", cloth: "#8a3a5e", tall: 236, words: "shrink the docker image opencode" },
+  { title: "Tidy the type errors", date: "1 Aug", cloth: "#38428a", tall: 206, words: "tidy the type errors typescript codex" },
+  { title: "Name this function", date: "18 Jul", cloth: "#1d6f65", tall: 226, words: "name this function chatgpt" },
+]
+
+const tools = [
+  { name: "Claude Code", cloth: "#a94a28", holds: "Sessions, subagents, diffs and images" },
+  { name: "Codex", cloth: "#38428a", holds: "Command line and desktop app" },
+  { name: "OpenCode", cloth: "#8a3a5e", holds: "Every session it keeps on your Mac" },
+  { name: "ChatGPT", cloth: "#1d6f65", holds: "Threads from the desktop app, copied to your Mac" },
+]
+
+const cards = [
+  { title: "See what it really changed", text: "Every file, every edit, in order. The ones that didn't go through are marked.", cloth: "#185c54", art: Diff },
+  { title: "Meet the whole litter", text: "Open any subagent to see what it was asked and what it did.", cloth: "#38428a", art: Kittens },
+  { title: "Come back in where you left", text: "Resume opens the session in Terminal or iTerm, in the folder it ran in.", cloth: "#742f4e", art: Flap },
+  { title: "Leave it where you'll find it", text: "Bookmark one message and jump straight back to it, months later.", cloth: "#8f3b20", art: Box },
 ]
 
 // Written out on the page rather than as FAQPage markup: Google removed FAQ rich results in 2026.
 const questions = [
   {
-    question: "What is Evertusk?",
-    answer: "Evertusk is a free Mac app for reading and searching your Claude Code and Codex sessions. It reads the session files those tools already keep on your Mac and shows them in one list, grouped by project folder.",
+    question: "What can I search?",
+    answer: "Every session name, prompt and reply, in Claude Code, Codex, OpenCode and the ChatGPT desktop app, all at once. Command output isn't searched, so results stay about what was said.",
   },
   {
-    question: "Does Claude Code delete old sessions?",
-    answer: `Yes. By default Claude Code deletes session transcripts after 30 days, without showing a message. You can change that with the <code>cleanupPeriodDays</code> setting. <a href="/claude-code-session-history/">How the cleanup works</a>.`,
+    question: "Does it upload my sessions?",
+    answer: `No. There's no account and no server. Catlog goes online to check for app updates and to copy your own ChatGPT threads to your Mac, and you can switch that copying off. <a href="/privacy/">Everything it reads and sends</a>.`,
   },
   {
-    question: "Where are Claude Code and Codex sessions stored?",
-    answer: `Claude Code keeps them in <code>~/.claude/projects</code>, and <a href="/codex-session-history/">Codex keeps them in <code>~/.codex/sessions</code></a>. Evertusk finds both on its own, so there's nothing to configure.`,
+    question: "What does saving a session do?",
+    answer: "It keeps a full copy in a folder you choose, with subagents included. One switch saves every new session for you. The copy stays there until you delete it, whatever the tool does with its own.",
   },
   {
-    question: "Does Evertusk upload my sessions?",
-    answer: `No. There's no account and no server, and your sessions stay on your Mac. The only thing the app asks the internet for is whether there's an update. <a href="/privacy/">What it reads and writes</a>.`,
+    question: "Where do these tools keep their sessions?",
+    answer: `On your Mac, in hidden folders. The guides cover <a href="/claude-code-session-history/">Claude Code</a>, including its 30-day default and how to change it, and <a href="/codex-session-history/">Codex</a>. Catlog finds them on its own.`,
   },
   {
-    question: "Does it work the same for Codex?",
-    answer: "Mostly. Browsing, search, changed files, agents and Markdown export work for both. Saving a separate copy is for Claude Code only, since that's where the 30-day cleanup applies. Codex doesn't record cost, and its thinking is often encrypted.",
+    question: "What does it cost?",
+    answer: `Nothing. It's free, with nothing locked, and updates arrive in the app. If you'd like to say thanks, there's <a href="${COFFEE_URL}">a coffee link</a>. The <a href="${GITHUB_URL}">source is available</a> under FSL-1.1-MIT.`,
   },
   {
-    question: "Which Macs does it run on, and what does it cost?",
-    answer: `It's free, and it runs on macOS 12 or later on Apple Silicon and Intel. The app isn't signed by Apple yet, so the first launch needs the one Terminal command at the top of this page. The <a href="${GITHUB_URL}">source is available</a> under the FSL-1.1-MIT license.`,
+    question: "Wasn't this called Evertusk?",
+    answer: "Yes, until December 2026. It's the same app with a new name and a new design. Your saved sessions, bookmarks and settings carry over.",
   },
 ]
 ---
 
 <Base {title} {description} path="/" {structuredData}>
-    <!-- Non-dismissable yellow alert at the very top - first thing every visitor sees -->
-    <div slot="top" class="relative z-50 bg-amber-400 text-[#1a1100] border-b border-amber-500/60">
-      <div class="max-w-[1296px] mx-auto px-6 py-3 flex items-start sm:items-center gap-3 text-sm">
-        <svg class="flex-shrink-0 mt-0.5 sm:mt-0" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
-          <path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/>
-          <line x1="12" y1="9" x2="12" y2="13"/>
-          <line x1="12" y1="17" x2="12.01" y2="17"/>
-        </svg>
-        <div class="flex-1 flex flex-col sm:flex-row sm:items-center sm:gap-3">
-          <span class="font-bold">macOS first launch:</span>
-          <span class="font-medium">run this once in Terminal — required because the app isn't signed:</span>
-          <code class="font-mono text-xs sm:text-sm bg-[#1a1100]/15 text-[#1a1100] px-2 py-1 rounded select-all break-all sm:ml-1">xattr -cr /Applications/Evertusk.app</code>
+  <div slot="lamp" class="lamplight" aria-hidden="true"><Lamp /></div>
+
+  <section class="hero column">
+    <h1>You solved this before. Catlog knows where.</h1>
+    <div class="pitch">
+      <p>Find anything in any coding session, whether it was Claude Code, Codex, OpenCode or ChatGPT. Save the good ones to your own disk, for good.</p>
+      <a class="press" href={DOWNLOAD_MAC}>Download for Mac</a>
+      <span>Free, with nothing locked. macOS 12 or later. <a href="#first-launch">First launch takes one extra step</a>.</span>
+    </div>
+    <div class="scene">
+      <div class="plank" aria-hidden="true"></div>
+      <Cat class="cat" role="img" aria-label="A ginger cat lying on a shelf of sessions, watching your cursor" />
+      <div class="books" aria-hidden="true">
+        {books.map((book) => (
+          <div class:list={["spine", { "on-phone": book.phone }]} data-words={book.words} style={`--cloth:${book.cloth};--tall:${book.tall}px`}>
+            <span class="name">{book.title}</span><span class="date">{book.date}</span>
+          </div>
+        ))}
+      </div>
+      <div class="finder">
+        <label for="shelf-search">What are you looking for?</label>
+        <input id="shelf-search" value="webhook" autocomplete="off" spellcheck="false" />
+        <div class="tries">
+          {["webhook", "zsh", "login"].map((word) => <button type="button" data-try={word}>{word}</button>)}
+        </div>
+        <span class="found" role="status">Found it, in 2 sessions.</span>
+      </div>
+    </div>
+  </section>
+
+  <section id="try-it" class="try">
+    <div class="intro">
+      <h2>Go on, open one.</h2>
+      <p class="for-desk">This is Catlog itself, with sample sessions on the shelf. Search it, read a session, change the theme.</p>
+      <p class="for-phone">This is Catlog, with sample sessions on the shelf. Open this page on a computer to click around in it.</p>
+    </div>
+    <div class="window" data-demo="/demo/">
+      <img src="/demo-poster.webp" width="2400" height="1520" loading="lazy" alt="Catlog's home screen: two sessions to pick up again, and the latest sessions in each project" />
+    </div>
+  </section>
+
+  <section class="tools column">
+    <div class="intro">
+      <h2>Four tools. <br />One shelf.</h2>
+      <p>Search every prompt and reply at once, and open the exact message. You don't have to remember which tool you were in.</p>
+    </div>
+    <ul>
+      {tools.map((tool) => (
+        <li class="bound" style={`--cloth:${tool.cloth}`}><strong class="display">{tool.name}</strong><span>{tool.holds}</span></li>
+      ))}
+      <li class="next"><strong class="display">Your next one</strong><span>More tools are on the way</span></li>
+    </ul>
+  </section>
+
+  <section id="keep" class="keep">
+    <div class="column">
+      <div class="words">
+        <h2>Keep it for life. <br />Or hand it over.</h2>
+        <p>Save a session and you get a full copy in a folder you choose. It doesn't matter what the tool cleans up later.</p>
+        <p>Export any session as Markdown, for a teammate, a pull request or your next agent. Start from any message you like.</p>
+      </div>
+      <div class="card">
+        <div class="about"><strong>Fix double charge on webhook retry</strong><span>Claude Code, checkout-api, 3 files changed</span></div>
+        <div class="choices">
+          <button class="press" type="button" data-show="saved">Save to this Mac</button>
+          <button class="press export" type="button" data-show="exported">Export as Markdown</button>
+        </div>
+        <div class="result" role="status">
+          <div class="markdown" data-result="exported">
+            <b># Fix double charge on webhook retry</b>
+            <i>## You — 25 Dec 2026, 11:05</i>
+            <span>Customers are getting charged twice.</span>
+            <i>## Claude — 25 Dec 2026, 11:06</i>
+            <span>Found it. Nothing stops a retried webhook from recording the charge again.</span>
+          </div>
+          <div class="saved" data-result="saved" hidden>
+            <strong class="display">Saved. It's yours now.</strong>
+            <span>The full copy sits in the folder you picked, on your own disk, until you delete it.</span>
+          </div>
         </div>
       </div>
     </div>
+  </section>
 
-    <!-- Hero -->
-    <section class="relative z-10 max-w-[1296px] mx-auto px-6 pt-14 pb-10">
-      <h1 class="font-display font-bold text-4xl md:text-6xl text-white leading-[1.08] tracking-tight mb-5 max-w-3xl text-balance animate-fade-in-up">
-        Every Claude Code and Codex session, in one place.
-      </h1>
-      <p class="max-w-2xl text-lg text-[#a0a0a8] leading-relaxed mb-8 animate-fade-in-up-delay">
-        Evertusk is a free Mac app that puts your Claude Code and Codex history in one searchable list. Find the fix you made last month, see exactly what a session did, and keep the ones Claude Code would delete after 30 days.
-      </p>
-      <div class="flex flex-wrap items-center gap-x-5 gap-y-3 animate-fade-in-up-delay-2">
-        <a href={DOWNLOAD_MAC} class="inline-flex items-center gap-3 px-6 py-3 rounded-lg bg-amber-500 text-[#1a1100] font-semibold text-sm hover:bg-amber-400 transition-colors">
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-          Download free for Mac
-        </a>
-        <span class="text-sm text-[#8a8a92]">macOS 12+ &middot; Apple Silicon &amp; Intel &middot; {INSTALLS}+ installs &middot; v{VERSION}</span>
-      </div>
-      <p class="text-sm text-[#8a8a92] max-w-xl mt-4">
-        macOS may say <span class="text-[#c0c0c8]">"app is damaged"</span> on first launch, because the app isn't signed yet. The Terminal command at the top of this page fixes it.
-      </p>
-    </section>
+  <section class="cards column">
+    {cards.map((card) => (
+      <article style={`--cloth:${card.cloth}`}>
+        <h3>{card.title}</h3>
+        <p>{card.text}</p>
+        <card.art aria-hidden="true" />
+      </article>
+    ))}
+  </section>
 
-    <!-- The working app -->
-    <section id="try-it" class="relative z-10 max-w-[1296px] mx-auto px-6 pb-16 scroll-mt-6">
-      <figure>
-        <div class="demo-window relative rounded-xl overflow-hidden border border-[#2a2a2e] shadow-[0_24px_70px_rgba(0,0,0,0.5)]" data-demo="/demo/">
-          <img class="block w-full h-auto" src="/demo-poster.webp" width="2400" height="1520" fetchpriority="high" alt="Evertusk showing Claude Code and Codex sessions in one list, with a conversation open" />
-        </div>
-        <figcaption class="demo-caption text-sm text-[#8a8a92] mt-4">Evertusk with made-up sessions. On a bigger screen, this is the working app to click around in.</figcaption>
-      </figure>
-      <script is:inline>
-        // The screenshot becomes the real app, on made-up sessions, where the app's window fits.
-        const demoWindow = document.querySelector("[data-demo]");
-        if (demoWindow && window.matchMedia("(min-width: 900px)").matches) {
-          const frame = document.createElement("iframe");
-          frame.src = demoWindow.dataset.demo;
-          frame.title = "A working demo of Evertusk, with made-up sessions";
-          frame.allow = "clipboard-write";
-          frame.addEventListener("load", () => {
-            demoWindow.querySelector("img")?.remove();
-            frame.classList.add("is-ready");
-            const caption = document.querySelector(".demo-caption");
-            caption.textContent = "This is the app, working. Click anything: the sessions are made up, and it runs entirely in your browser. ";
-            const fullSize = document.createElement("a");
-            fullSize.href = demoWindow.dataset.demo;
-            fullSize.textContent = "Open it full size";
-            caption.append(fullSize);
-          });
-          demoWindow.append(frame);
-        }
-      </script>
-    </section>
+  <section class="questions column">
+    <h2>Fair questions</h2>
+    <dl>
+      {questions.map((item) => (
+        <div><dt>{item.question}</dt><dd set:html={item.answer} /></div>
+      ))}
+    </dl>
+  </section>
 
-    <!-- What it does -->
-    <section class="relative z-10 max-w-[1296px] mx-auto px-6 py-16">
-      <h2 class="font-display font-bold text-3xl md:text-4xl text-white tracking-tight mb-10 max-w-2xl text-balance">
-        Your agents did the work. Now you can find it again.
-      </h2>
-      <div class="grid grid-cols-1 md:grid-cols-2 gap-x-14 border-t border-[#232327]">
-        {features.map((feature) => (
-          <div class="py-6 border-b border-[#232327]">
-            <h3 class="font-display font-semibold text-white text-lg mb-1.5">{feature.title}</h3>
-            <p class="text-[#a0a0a8] leading-relaxed max-w-prose">{feature.description}</p>
-          </div>
-        ))}
-      </div>
-    </section>
-
-    <!-- Questions -->
-    <section class="faq relative z-10 max-w-[1296px] mx-auto px-6 py-16">
-      <h2 class="font-display font-bold text-3xl md:text-4xl text-white tracking-tight mb-10">Common questions</h2>
-      <div class="grid grid-cols-1 md:grid-cols-2 gap-x-14 gap-y-8">
-        {questions.map((item) => (
-          <div>
-            <h3 class="font-display font-semibold text-white text-lg mb-1.5">{item.question}</h3>
-            <p class="text-[#a0a0a8] leading-relaxed max-w-prose" set:html={item.answer} />
-          </div>
-        ))}
-      </div>
-    </section>
-
-    <!-- Get it -->
-    <section class="relative z-10 max-w-[1296px] mx-auto px-6 py-16">
-      <h2 class="font-display font-bold text-3xl md:text-4xl text-white tracking-tight mb-4">Nothing to set up</h2>
-      <p class="text-lg text-[#a0a0a8] max-w-2xl leading-relaxed mb-8">
-        Download it, drag it to Applications, and open it. There's no account and no configuration: your sessions are already there, because it reads the files your tools already keep.
-      </p>
-      <a href={DOWNLOAD_MAC} class="inline-flex items-center gap-3 px-6 py-3 rounded-lg bg-amber-500 text-[#1a1100] font-semibold text-sm hover:bg-amber-400 transition-colors">
-        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-        Download free for Mac
-      </a>
-    </section>
-
+  <section id="download" class="get">
+    <h2>Go and get it.</h2>
+    <a class="press" href={DOWNLOAD_MAC}>Download for Mac</a>
+    <div id="first-launch" class="first-launch">
+      <h3>The first time you open it</h3>
+      <p>Catlog isn't signed by Apple yet, so macOS may say it's damaged. Drag it to Applications, then run this once in Terminal:</p>
+      <div class="command"><code>xattr -cr /Applications/Catlog.app</code><button type="button" data-copy="xattr -cr /Applications/Catlog.app">Copy</button></div>
+    </div>
+    <p>Catlog is free, with nothing locked. If it saved you an afternoon, you can <a href={COFFEE_URL}>buy me a coffee</a>.</p>
+    <Peek role="img" aria-label="A big ginger cat peeking over the bottom of the page" />
+  </section>
 </Base>
+
+<script>
+  const search = document.querySelector<HTMLInputElement>("#shelf-search")!
+  const spines = [...document.querySelectorAll<HTMLElement>(".spine")]
+  const found = document.querySelector(".found")!
+
+  function look() {
+    const wanted = search.value.trim().toLowerCase()
+    let total = 0
+    for (const spine of spines) {
+      const matches = wanted !== "" && spine.dataset.words!.includes(wanted)
+      if (matches) total += 1
+      spine.classList.toggle("up", matches)
+      spine.classList.toggle("dim", wanted !== "" && !matches)
+    }
+    if (wanted === "") found.textContent = "Type anything. A file, an error, a phrase."
+    else if (total === 0) found.textContent = "Nothing on this shelf. Try webhook."
+    else found.textContent = `Found it, in ${total} session${total === 1 ? "" : "s"}.`
+  }
+  search.addEventListener("input", look)
+  for (const button of document.querySelectorAll<HTMLElement>("[data-try]")) {
+    button.addEventListener("click", () => {
+      search.value = button.dataset.try!
+      look()
+    })
+  }
+  look()
+
+  for (const button of document.querySelectorAll<HTMLElement>("[data-show]")) {
+    button.addEventListener("click", () => {
+      for (const result of document.querySelectorAll<HTMLElement>("[data-result]")) result.hidden = result.dataset.result !== button.dataset.show
+    })
+  }
+
+  const copy = document.querySelector<HTMLElement>("[data-copy]")!
+  copy.addEventListener("click", async () => {
+    await navigator.clipboard.writeText(copy.dataset.copy!)
+    copy.textContent = "Copied"
+    setTimeout(() => (copy.textContent = "Copy"), 2000)
+  })
+
+  // The picture becomes the real app, on made-up sessions, where the app's window fits.
+  const demoWindow = document.querySelector<HTMLElement>("[data-demo]")!
+  if (matchMedia("(min-width: 900px)").matches) {
+    const frame = document.createElement("iframe")
+    frame.loading = "lazy"
+    frame.title = "A working demo of Catlog, with made-up sessions"
+    frame.allow = "clipboard-write"
+    frame.addEventListener("load", () => frame.classList.add("is-ready"))
+    frame.src = demoWindow.dataset.demo!
+    demoWindow.append(frame)
+  }
+</script>
+
+<style>
+  h2 { font-size: clamp(40px, 5.6vw, 72px); }
+
+  .lamplight {
+    position: absolute;
+    inset: 0 0 auto;
+    height: 1000px;
+    overflow: hidden;
+    pointer-events: none;
+    background: radial-gradient(760px 640px at calc(50% + 416px) 210px, rgba(255, 183, 82, 0.27), transparent 72%);
+  }
+  .lamplight svg { position: absolute; top: 0; left: calc(50% + 328px); width: 176px; }
+
+  .intro { display: flex; flex-wrap: wrap; align-items: end; justify-content: space-between; gap: 18px 48px; }
+  .intro p { max-width: 430px; font-size: 19px; color: var(--soft); text-wrap: pretty; }
+
+  /* ── Hero ── */
+  .hero { position: relative; padding-top: 34px; }
+  .hero h1 { position: relative; z-index: 2; max-width: 860px; font-size: clamp(44px, 6.2vw, 80px); line-height: 0.96; letter-spacing: -0.045em; }
+  .pitch { position: relative; z-index: 2; display: flex; flex-direction: column; align-items: flex-start; gap: 24px; max-width: 520px; padding-top: 26px; }
+  .pitch p { font-size: 21px; line-height: 1.45; text-wrap: pretty; }
+  .pitch span { max-width: 380px; font-size: 16px; color: var(--soft); }
+  .pitch span a { color: inherit; }
+
+  .scene { position: relative; height: 500px; margin-top: -120px; }
+  .plank { position: absolute; left: -60vw; right: -60vw; bottom: 0; height: 22px; background: linear-gradient(#7a4d2a, #472a14); }
+  .cat { position: absolute; left: 372px; bottom: 250px; width: 380px; overflow: visible; pointer-events: none; }
+
+  /* Each book reaches below the shelf's edge, so one that rises still stands behind it. */
+  .books { position: absolute; left: 0; bottom: 22px; display: flex; align-items: flex-end; gap: 4px; height: 300px; overflow: hidden; }
+  .spine {
+    position: relative;
+    display: flex;
+    flex: 0 0 68px;
+    flex-direction: column;
+    align-items: center;
+    justify-content: space-between;
+    height: calc(var(--tall) + 40px);
+    margin-bottom: -40px;
+    padding: 24px 0 50px;
+    border-radius: 5px 5px 0 0;
+    color: #fff0d6;
+    background: linear-gradient(90deg, rgba(0, 0, 0, 0.36), rgba(255, 255, 255, 0.17) 24%, rgba(255, 255, 255, 0.03) 55%, rgba(0, 0, 0, 0.34)) var(--cloth);
+    transition: transform 0.45s cubic-bezier(0.3, 1.6, 0.5, 1);
+  }
+  .spine::after { content: ""; position: absolute; inset: 10px 0 76px; border: solid #e7bd6a; border-width: 3px 0 1px; opacity: 0.75; }
+  .spine::before { content: ""; position: absolute; inset: 0; border-radius: inherit; background: #000; opacity: 0; transition: opacity 0.3s; }
+  .spine.up { transform: translateY(-30px); }
+  .spine.dim::before { opacity: 0.62; }
+  .spine .name, .spine .date { position: relative; }
+  .spine .name { writing-mode: vertical-rl; font-weight: 600; font-size: 15px; line-height: 1.15; white-space: nowrap; }
+  .spine .date { font-size: 13px; font-weight: 600; color: #ffe3ae; }
+
+  .finder {
+    position: absolute;
+    right: 0;
+    bottom: 306px;
+    z-index: 4;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    width: 322px;
+    padding: 16px;
+    border: 1px solid var(--line);
+    border-radius: 18px;
+    background: var(--panel);
+  }
+  .finder label, .finder .found { font-weight: 600; font-size: 16px; }
+  .finder input { width: 100%; min-height: 48px; padding: 0 14px; border: 2px solid var(--lamp); border-radius: 11px; background: #000; color: var(--ink); font: 500 18px var(--text); }
+  .tries { display: flex; gap: 7px; }
+  .tries button { min-height: 44px; padding: 0 15px; border: 0; border-radius: 99px; background: var(--raised); color: var(--ink); font: 600 16px var(--text); cursor: pointer; }
+  .tries button:hover { background: #3a2b22; }
+
+  /* ── The working app ── */
+  .try { max-width: 1248px; margin-inline: auto; padding: 110px 24px 0; scroll-margin-top: -60px; }
+  .try .intro { padding: 0 44px 30px; }
+  .try h2 { font-size: clamp(40px, 4.6vw, 60px); }
+  .for-phone { display: none; }
+  .window { position: relative; overflow: hidden; aspect-ratio: 2400 / 1520; border: 1px solid var(--line); border-radius: 14px; background: #000; }
+  .window img { width: 100%; height: auto; }
+  .window :global(iframe) { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; opacity: 0; }
+  .window :global(iframe.is-ready) { opacity: 1; }
+
+  /* ── Four tools ── */
+  .tools { padding-block: 120px 110px; }
+  .tools ul { display: grid; grid-template-columns: repeat(5, 1fr); gap: 14px; margin-top: 40px; padding: 0; list-style: none; }
+  .tools li { position: relative; display: flex; flex-direction: column; justify-content: space-between; gap: 40px; min-height: 214px; padding: 24px 20px 22px 40px; border-radius: 4px 14px 14px 4px; }
+  .tools strong { font-size: 25px; line-height: 1; letter-spacing: -0.03em; }
+  .tools li span { font-size: 16px; line-height: 1.35; }
+  .bound {
+    color: var(--on-cloth);
+    background:
+      linear-gradient(90deg, rgba(0, 0, 0, 0.34) 0, rgba(0, 0, 0, 0.12) 13px, rgba(0, 0, 0, 0.4) 16px, rgba(255, 255, 255, 0.16) 18px, transparent 32px),
+      radial-gradient(120% 120% at 90% 0, rgba(255, 214, 140, 0.2), transparent 60%) var(--cloth);
+  }
+  .bound::after { content: ""; position: absolute; inset: 9px 9px 9px 27px; border: 1px solid rgba(255, 214, 140, 0.38); border-radius: 2px 7px 7px 2px; pointer-events: none; }
+  .tools .next { padding-left: 22px; border: 2px dashed var(--line); }
+  .next span { color: var(--soft); }
+
+  /* ── Keep it ── */
+  .keep { padding-block: 104px; background: #8f3b20 radial-gradient(70% 130% at 85% 0, rgba(255, 200, 110, 0.28), transparent 65%); color: var(--on-cloth); }
+  .keep .column { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 40px 64px; align-items: center; }
+  .keep .words { display: flex; flex-direction: column; gap: 20px; }
+  .keep .words p { font-size: 19px; text-wrap: pretty; }
+  .card { display: flex; flex-direction: column; gap: 18px; min-width: 0; padding: 26px; border-radius: 26px; background: var(--panel); color: var(--ink); }
+  .about strong { font-size: 21px; line-height: 1.25; }
+  .about span { display: block; font-size: 16px; color: var(--soft); }
+  .choices { display: flex; flex-wrap: wrap; gap: 10px; }
+  .choices .press { flex: 1 1 180px; justify-content: center; min-height: 52px; padding: 0 16px; font-size: 17px; }
+  .choices .export { background: #8fd09b; }
+  .result { min-height: 238px; padding: 20px; border-radius: 16px; background: #000; }
+  .markdown { display: flex; flex-direction: column; font: 400 14px/1.75 var(--code); overflow-wrap: anywhere; }
+  .markdown b { font-weight: 400; color: var(--lamp); }
+  .markdown i { margin-top: 14px; font-style: normal; color: #8fd09b; }
+  .saved { display: flex; flex-direction: column; gap: 10px; }
+  .saved strong { font-size: 26px; line-height: 1.1; color: var(--lamp); }
+  [hidden] { display: none; }
+
+  /* ── Four cards ── */
+  .cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; padding-block: 110px 0; }
+  .cards article { display: flex; flex-direction: column; overflow: hidden; border-radius: 22px; background: var(--cloth) radial-gradient(110% 90% at 90% 0, rgba(255, 214, 140, 0.18), transparent 65%); color: var(--on-cloth); }
+  .cards h3 { padding: 28px 28px 0; font-size: 29px; }
+  .cards p { padding: 8px 28px 6px; text-wrap: pretty; }
+  .cards svg { width: 100%; margin-top: auto; }
+
+  /* ── Questions ── */
+  .questions { padding-block: 120px 40px; }
+  .questions h2 { font-size: clamp(40px, 4.6vw, 60px); }
+  .questions dl { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 36px 64px; margin: 44px 0 0; }
+  .questions dt { font-size: 21px; font-weight: 600; line-height: 1.3; }
+  .questions dd { margin: 8px 0 0; color: var(--soft); text-wrap: pretty; }
+
+  /* ── Download ── */
+  .get { display: flex; flex-direction: column; align-items: center; gap: 28px; padding: 90px 24px 0; text-align: center; background: radial-gradient(900px 620px at 50% 100%, rgba(255, 183, 82, 0.36), transparent 72%); }
+  .get h2 { font-size: clamp(52px, 9vw, 124px); line-height: 0.9; letter-spacing: -0.05em; }
+  .get > p { max-width: 520px; text-wrap: pretty; }
+  .get > p a { font-weight: 600; }
+  .first-launch { width: min(560px, 100%); padding: 22px 24px 24px; border: 1px solid var(--line); border-radius: 18px; background: var(--panel); text-align: left; scroll-margin-top: 40px; }
+  .first-launch h3 { font: 600 19px var(--text); letter-spacing: 0; }
+  .first-launch p { margin-top: 6px; font-size: 16px; color: var(--soft); }
+  .command { display: flex; align-items: center; gap: 10px; margin-top: 14px; padding: 6px 6px 6px 16px; border-radius: 12px; background: #000; }
+  .command code { flex: 1; min-width: 0; font-size: 15px; overflow-wrap: anywhere; user-select: all; }
+  .command button { min-height: 44px; min-width: 84px; border: 0; border-radius: 9px; background: var(--raised); color: var(--ink); font: 600 16px var(--text); cursor: pointer; }
+  .command button:hover { background: #3a2b22; }
+  .get svg { width: min(640px, 100%); margin-top: 10px; }
+
+  @media (max-width: 1159px) {
+    .lamplight svg { display: none; }
+    .books { right: 0; }
+    .cat { left: 38%; width: 250px; }
+    .tools ul { grid-template-columns: repeat(6, 1fr); }
+    .tools li { grid-column: span 2; }
+    .tools li:nth-child(n + 4) { grid-column: span 3; }
+  }
+
+  @media (max-width: 760px) {
+    .hero h1 { max-width: none; }
+    .scene { display: flex; flex-direction: column; height: auto; margin-top: 32px; }
+    .finder { position: static; order: -1; width: 100%; }
+    /* The cat needs a level row to lie on. */
+    .books { position: static; height: 252px; margin: 122px 0 22px; overflow: visible; clip-path: inset(-140px 0 0 0); }
+    .spine { --tall: 230px !important; }
+    .spine:not(.on-phone) { display: none; }
+    .spine { flex: 1 1 0; }
+    .spine.up { transform: translateY(-14px); }
+    .cat { left: 6px; bottom: 248px; z-index: 1; width: 270px; }
+    .try { padding-top: 80px; }
+    .try .intro { padding-inline: 0; }
+    .for-desk { display: none; }
+    .for-phone { display: block; }
+    .tools { padding-block: 84px; }
+    .tools ul { grid-template-columns: repeat(2, 1fr); }
+    .tools li, .tools li:nth-child(n + 4) { grid-column: auto; }
+    .tools strong { font-size: 21px; }
+    .tools li.next:last-child { grid-column: 1 / -1; min-height: 0; gap: 8px; }
+    .keep { padding-block: 72px; }
+    .keep .column, .cards, .questions dl { grid-template-columns: minmax(0, 1fr); }
+    .cards { padding-top: 72px; }
+    .questions { padding-block: 84px 20px; }
+  }
+</style>

@@ -1,10 +1,10 @@
-# Evertusk SEO
+# Catlog SEO
 
 What's already in the site, and what can only happen once there's a domain. `npm run build && npm run check:seo` catches the mistakes that fail silently: broken links, wrong canonicals, a noindex on a real page, invalid structured data.
 
 ## When you buy the domain
 
-`evertusk.com` is taken. Check `evertusk.app` and `evertusk.io` at a registrar: `.io` showed as unregistered on 2 November 2026 and `.app` couldn't be confirmed.
+The plan is a free `pages.dev` address. `catlog.pages.dev` is taken; `getcatlog`, `catlogapp` and `usecatlog` were free on 26 December 2026.
 
 1. Change `site` in `astro.config.mjs`. Canonicals, the sitemap, robots.txt, llms.txt and structured data all follow it.
 2. In Vercel, add the domain and redirect `claude-sessions-blond.vercel.app` to it with a 301, so the old address passes on what it has earned.

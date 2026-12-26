@@ -7,7 +7,7 @@ import Guide from '../layouts/Guide.astro'
   heading="Where Claude Code stores your session history, and when it deletes it"
   description="Claude Code keeps sessions as JSONL files in ~/.claude/projects and deletes them after 30 days by default. How to change that, and how to read old sessions."
 >
-  <p class="guide-lead">Claude Code saves each session as a plain-text JSONL file in <code>~/.claude/projects/</code>. By default it deletes those files after 30 days, without showing a message. You can change that with the <code>cleanupPeriodDays</code> setting, but only for sessions that still exist.</p>
+  <p class="guide-lead">Claude Code saves each session as a plain-text JSONL file in <code>~/.claude/projects/</code>. By default it deletes sessions you ran in the terminal after 30 days, without showing a message. You can change that with the <code>cleanupPeriodDays</code> setting, but only for sessions that still exist.</p>
 
   <h2>Where are Claude Code sessions stored?</h2>
   <p>Each project gets a folder under <code>~/.claude/projects/</code>, named after the project's path with its separators replaced by dashes. Each session is one file in that folder:</p>
@@ -19,7 +19,7 @@ import Guide from '../layouts/Guide.astro'
 
   <h2>Does Claude Code delete old sessions?</h2>
   <p>Yes. The <a href="https://code.claude.com/docs/en/settings-reference#cleanupperioddays"><code>cleanupPeriodDays</code> setting</a> defaults to 30. Claude Code runs the deletion as a background sweep after a session starts, and the docs say it doesn't show a message when it does.</p>
-  <p>This is easy to miss. On the Mac this app is built on, which has never changed the setting, no transcript in <code>~/.claude/projects</code> is older than 31 days, even after months of daily use.</p>
+  <p>There's one exception. Sessions you started or last continued in Claude Desktop or Cowork are kept past that period, since Claude Code 2.1.248. They have their own setting, <code>desktopSessionCleanupPeriodDays</code>.</p>
   <p>Subagent transcripts are removed along with their parent session. Anthropic has <a href="https://www.theregister.com/a/5264673">defended the default on security grounds</a>, since transcripts can contain source code and credentials. That is a real tradeoff to weigh before keeping everything forever.</p>
 
   <h2>How do I keep Claude Code sessions for longer?</h2>
@@ -34,7 +34,7 @@ import Guide from '../layouts/Guide.astro'
       <tbody>
         <tr><td>Raise <code>cleanupPeriodDays</code></td><td>Everything, for as long as you set</td><td>Never losing a session</td><td>More secrets sitting in plain text</td></tr>
         <tr><td>Copy the files yourself</td><td>Whatever you copy</td><td>A one-off backup</td><td>Easy to miss subagents and images</td></tr>
-        <tr><td><a href="/">Save in Evertusk</a></td><td>The sessions you choose, with subagents and images</td><td>Keeping only what matters</td><td>Mac only, and you have to save before the cleanup</td></tr>
+        <tr><td><a href="/">Save in Catlog</a></td><td>The sessions you choose, with subagents and images</td><td>Keeping only what matters</td><td>Mac only. Save before the cleanup, or switch on automatic saving</td></tr>
       </tbody>
     </table>
   </div>
@@ -43,7 +43,7 @@ import Guide from '../layouts/Guide.astro'
   <ul>
     <li><strong>In Claude Code:</strong> <code>claude --resume</code> opens a picker of past sessions, in the folder you run it from. It's built for continuing a session rather than searching your history.</li>
     <li><strong>As raw files:</strong> open the JSONL directly, or use <code>grep</code> across <code>~/.claude/projects</code>. This works, but a long session runs to many megabytes of JSON, and the format isn't documented, so it can change between versions.</li>
-    <li><strong>In a viewer:</strong> <a href="/">Evertusk</a> lists every session across projects, searches every message, and shows thinking, tool calls, subagents, pasted images and every file changed.</li>
+    <li><strong>In a viewer:</strong> <a href="/">Catlog</a> lists every session across projects, searches every prompt and reply, and shows thinking, tool calls, subagents, pasted images and every file changed. It can also resume one for you, in the folder it ran in.</li>
   </ul>
 
   <h2>Can I get a deleted Claude Code session back?</h2>

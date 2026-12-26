@@ -25,6 +25,13 @@ export function formatTokenCompact(tokens: number): string {
   return `${tokens}`;
 }
 
+export function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+}
+
 // Friendly model labels: "claude-opus-4-7" → "Opus 4.7"
 export function formatModel(model: string): string {
   const match = model.match(/claude-([a-z]+)-(\d+)-(\d+)/);
@@ -44,7 +51,7 @@ export function formatDuration(milliseconds: number): string {
 
 // Detect a slash command prompt like `<command-name>/effort</command-name><command-args>max</command-args>`
 // and render it as "/effort max" — otherwise the XML strip leaves nothing usable.
-function extractSlashCommand(prompt: string): string | null {
+export function extractSlashCommand(prompt: string): string | null {
   const nameMatch = prompt.match(/<command-name>([^<]+)<\/command-name>/);
   if (!nameMatch) return null;
   const name = nameMatch[1].trim();
@@ -56,7 +63,7 @@ function extractSlashCommand(prompt: string): string | null {
 
 // Try aggressive cleanup first, fall back to lightly-cleaned original if cleanup
 // strips too much. Avoids landing on a UUID for prompts that are mostly paths/code.
-function formatFirstPrompt(prompt: string, maxLength: number): string {
+export function formatFirstPrompt(prompt: string, maxLength: number): string {
   const capped = (text: string) =>
     text.length > maxLength ? text.slice(0, maxLength) + "..." : text;
   const aggressive = prompt
@@ -66,6 +73,7 @@ function formatFirstPrompt(prompt: string, maxLength: number): string {
     .replace(/\b\w+\.(ts|js|svelte|rs|json|md|py|go|jsx|tsx|css|html)\b/g, "") // Bare filenames
     .replace(/```[\s\S]*?```/g, "") // Code blocks
     .replace(/\[.*?\]\(.*?\)/g, "") // Markdown links
+    .replace(/\[Image #\d+\]/g, "") // Where a pasted image goes
     .replace(/\s+/g, " ")
     .trim();
   if (aggressive.length >= 10) return capped(aggressive);
@@ -119,12 +127,70 @@ export function isFolderPath(path: string): boolean {
   return path.startsWith("/");
 }
 
+export const COFFEE_URL = "https://buymeacoffee.com/thehotpath";
+
 // A tool's name as people say it. Unknown tools still get a readable label.
 export function formatToolName(tool: string): string {
   if (tool === "claude") return "Claude";
   if (tool === "codex") return "Codex";
   if (tool === "opencode") return "OpenCode";
+  if (tool === "chatgpt") return "ChatGPT";
   return tool.charAt(0).toUpperCase() + tool.slice(1);
+}
+
+// The app's own name, where "Claude" alone would read as the chat app.
+export function formatToolFullName(tool: string): string {
+  return tool === "claude" ? "Claude Code" : formatToolName(tool);
+}
+
+// Which tool a session belongs to on screen. Threads stored in ChatGPT are read by the Codex
+// code, but people look for them under ChatGPT.
+export function toolOf(session: SessionInfo): string {
+  return session.chatgpt_url ? "chatgpt" : session.tool;
+}
+
+// Tools that change files, by the names every parser gives them.
+export const EDIT_TOOLS = new Set(["Edit", "Write", "MultiEdit", "NotebookEdit"]);
+
+// The order tools are offered in.
+export const TOOL_ORDER = ["claude", "codex", "opencode", "chatgpt"];
+
+// A session's cloth: the colour says which tool, and the dye varies so neighbours look like
+// separate books. It comes from the id, so a session keeps its look everywhere.
+export function clothClass(tool: string, sessionId = ""): string {
+  const dye = (sessionId.charCodeAt(sessionId.length - 1) || 0) % 3;
+  return `cloth-${TOOL_ORDER.includes(tool) ? tool : "other"} dye-${dye}`;
+}
+
+const RUNNING_WINDOW_MS = 2 * 60 * 1000;
+const CLOCK_TOLERANCE_MS = 60 * 1000;
+
+export function isRunning(session: SessionInfo, now: number): boolean {
+  // A thread stored in ChatGPT is written when Catlog copies it, which says nothing about its use.
+  if (session.chatgpt_url) return false;
+  // Clocks here tick every 30 seconds, so a fresh write can look slightly ahead of one. Anything
+  // further ahead is a bad timestamp, not a running session.
+  const age = now - timeMs(session.last_written);
+  return age < RUNNING_WINDOW_MS && age > -CLOCK_TOLERANCE_MS;
+}
+
+// Calendar days rather than 24-hour steps, so clock changes don't move a session between groups.
+export function dateGroup(isoDate: string | null, now: number): string {
+  const time = timeMs(isoDate);
+  if (time === 0) return "No date";
+  const today = new Date(now);
+  const daysAgo = (days: number) => new Date(today.getFullYear(), today.getMonth(), today.getDate() - days).getTime();
+  if (time >= daysAgo(0)) return "Today";
+  if (time >= daysAgo(1)) return "Yesterday";
+  if (time >= daysAgo(7)) return "Previous 7 days";
+  return new Date(time).toLocaleDateString([], { month: "long", year: "numeric" });
+}
+
+// The words that started a session, unless they're already its title.
+export function openingPrompt(session: SessionInfo): string {
+  if (!session.first_prompt) return "";
+  const opening = extractSlashCommand(session.first_prompt) ?? formatFirstPrompt(session.first_prompt, 200);
+  return sessionTitle(session, 200) === opening ? "" : opening;
 }
 
 // A search's separate words: matching is by word anywhere in a message, not by exact phrase,

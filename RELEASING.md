@@ -1,4 +1,4 @@
-# Releasing Evertusk
+# Releasing Catlog
 
 How a release is cut. **Releases are triggered by pushing a `v*` git tag** —
 GitHub Actions (`.github/workflows/release.yml`) does the macOS build and
@@ -11,9 +11,9 @@ publishes the GitHub Release. You do not build the `.dmg` locally.
 # 2. verify gates pass
 # 3. commit to main, tag, push tag -> CI builds & publishes
 git commit -am "release: vX.Y.Z — <summary>"
-git tag -a vX.Y.Z -m "Evertusk vX.Y.Z"
-git push origin main
+git tag -a vX.Y.Z -m "Catlog vX.Y.Z"
 git push origin vX.Y.Z          # <-- this is what triggers the release build
+git push origin main            # once the release is published: this updates the website
 ```
 
 ## Versioning
@@ -80,9 +80,9 @@ real — `$state(null)` narrowed the variable type — and are fixed with `$stat
 ```bash
 git add -A
 git commit -m "release: vX.Y.Z — <one-line summary>"
-git tag -a vX.Y.Z -m "Evertusk vX.Y.Z"
-git push origin main
+git tag -a vX.Y.Z -m "Catlog vX.Y.Z"
 git push origin vX.Y.Z          # triggers .github/workflows/release.yml
+git push origin main            # after it publishes, so the site's download link works
 ```
 
 Commit trailer (per this account's attribution rule):
@@ -96,12 +96,12 @@ Triggered by any tag matching `v*`. On `macos-latest`:
   (one app for Apple Silicon + Intel).
 - Signs + notarizes with Apple **only when** the `APPLE_*` secrets exist (see the
   "Apple signing" step); without them the build is unsigned, as before.
-- Produces `Evertusk_X.Y.Z_universal.dmg`, the `.app.tar.gz` + `.sig`, and
+- Produces `Catlog_X.Y.Z_universal.dmg`, the `.app.tar.gz` + `.sig`, and
   `latest.json` (the auto-updater manifest, `includeUpdaterJson: true`).
 - Signs the updater artifacts with repo secrets **`TAURI_SIGNING_PRIVATE_KEY`**
   and **`TAURI_SIGNING_PRIVATE_KEY_PASSWORD`** (already configured; if a build
   fails, check these first).
-- Creates a GitHub Release named `Evertusk vX.Y.Z` and **publishes it immediately**
+- Creates a GitHub Release named `Catlog vX.Y.Z` and **publishes it immediately**
   (`releaseDraft: false`). Draft releases were the old default and are why the site's
   download link 404s for v1.1.0 — nobody clicked Publish, so the asset URL never existed.
 
@@ -120,11 +120,10 @@ Build takes ~4–6 min.
   version. No action needed.
 - **Website:** the `main` push auto-redeploys the site on Vercel
   (`claude-sessions-blond.vercel.app`); the download button now points at
-  `vX.Y.Z/Evertusk_X.Y.Z_universal.dmg`. That asset only exists once the
+  `vX.Y.Z/Catlog_X.Y.Z_universal.dmg`. That asset only exists once the
   release is published — the link 404s until then.
 - **Install stats:** a scheduled workflow (`track-downloads.yml`) commits daily
-  `stats/downloads.jsonl` snapshots (`[skip ci]`); the site reads the latest for
-  its install count.
+  `stats/downloads.jsonl` snapshots (`[skip ci]`).
 
 ## Lessons (don't repeat these)
 
@@ -134,8 +133,9 @@ Build takes ~4–6 min.
   do-over.)
 - **Grep for the old version across _all_ file types**, not just json/toml — a
   hardcoded version once hid in a `.svelte` file and reached a public build.
-- **Push the tag last**, after `main`, so the CI checks out a commit that's
-  already on the branch.
+- **Push `main` last**, once the release is published. It redeploys the website, whose
+  download link 404s until the release's file exists. Rebase on `origin/main` before
+  tagging, so the tagged commit is the one that lands on the branch.
 - **Env / auth:** the remote is `github-personal:IMPrimph/claude-sessions`
   (SSH host alias); `gh` is authed as `vishnu-10x`. Push uses the SSH key, `gh`
   uses its own token — both already set up on this machine.

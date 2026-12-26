@@ -14,8 +14,8 @@
   } from "./types";
   import { copyToClipboard } from "./clipboard";
   import { closeDialog, dialogIsOpen, modal } from "./dialog";
-  import { exportFileName, prettyToolName, formatTokenCompact, formatModel, formatDuration, formatToolName, searchWords, sessionTitle, timeMs } from "./format";
-  import type { SearchScope } from "./preferences.svelte";
+  import { clothClass, EDIT_TOOLS, exportFileName, extractSlashCommand, formatDuration, formatFirstPrompt, formatModel, formatTokenCompact, formatToolFullName, formatToolName, prettyToolName, searchWords, sessionTitle, timeMs, toolOf } from "./format";
+  import { resumeLabel } from "./preferences.svelte";
   import MessageBubble from "./MessageBubble.svelte";
   import ToolIcon from "./ToolIcon.svelte";
   import SubagentPanel from "./SubagentPanel.svelte";
@@ -46,6 +46,8 @@
     onDismissReloadProblem,
     onReturnToList,
     chatOnly = false,
+    onResume,
+    resumeError = "",
   }: {
     session: SessionInfo | null;
     messages: ConversationMessage[];
@@ -87,6 +89,9 @@
     onReturnToList?: () => void;
     // Both side panels are hidden, so this is all the window shows.
     chatOnly?: boolean;
+    // Carry the session on in a terminal, or in ChatGPT.
+    onResume?: () => void;
+    resumeError?: string;
   } = $props();
 
   let stats = $state<SessionStats | null>(null);
@@ -113,10 +118,14 @@
     return found;
   });
 
-  async function jumpToNextFailure() {
-    if (failures.length === 0) return;
+  function jumpToNextFailure() {
+    if (failures.length > 0) showFailure((failureCursor + 1) % failures.length);
+  }
+
+  async function showFailure(failureIndex: number) {
     tab = "conversation";
-    failureCursor = (failureCursor + 1) % failures.length;
+    if (sift !== "failures") sift = "all";
+    failureCursor = failureIndex;
     const { messageIndex, ordinal } = failures[failureCursor];
     await tick();
     const slot = scrollContainer?.querySelector(`[data-msg-index="${messageIndex}"]`);
@@ -135,6 +144,123 @@
       }
       target.scrollIntoView({ block: "center" });
     });
+  }
+
+  // ── The session at a glance ──
+  // Every prompt, reply, run of steps, edit and failure in order. The strip in the header, the
+  // outline beside the conversation and the "show only" filter are all views of this.
+  type PartKind = "you" | "reply" | "steps" | "edit" | "failure";
+  interface Part {
+    kind: PartKind;
+    messageIndex: number;
+    blockIndex: number;
+    size: number;
+    // Which of `failures` this is.
+    failureIndex: number;
+  }
+
+  const PART_NAMES: Record<PartKind, string> = { you: "You", reply: "Reply", steps: "Steps", edit: "Edit", failure: "Failed" };
+  const LARGEST_PART = 6;
+
+  let parts = $derived.by(() => {
+    const found: Part[] = [];
+    let failureCount = 0;
+    messages.forEach((message, messageIndex) => {
+      if (message.role === "user") {
+        found.push({ kind: "you", messageIndex, blockIndex: 0, size: Math.min(3, 1 + message.text.length / 300), failureIndex: -1 });
+        return;
+      }
+      (message.blocks ?? []).forEach((block, blockIndex) => {
+        let kind: PartKind = "steps";
+        if (block.kind === "text") kind = "reply";
+        else if (block.kind === "tool" && block.tool_use_id && toolResults[block.tool_use_id]?.is_error) kind = "failure";
+        else if (block.kind === "tool" && EDIT_TOOLS.has(block.name)) kind = "edit";
+        const last = found[found.length - 1];
+        if (last?.messageIndex === messageIndex && last.kind === kind && kind !== "failure") last.size = Math.min(LARGEST_PART, last.size + 0.5);
+        else found.push({ kind, messageIndex, blockIndex, size: 1, failureIndex: kind === "failure" ? failureCount : -1 });
+        if (kind === "failure") failureCount += 1;
+      });
+    });
+    return found;
+  });
+
+  // A long session has more parts than the strip has room for, so each block then stands for a
+  // stretch of it, shown as the most telling thing in it.
+  const STRIP_BLOCKS = 110;
+  const MOST_TELLING: PartKind[] = ["you", "failure", "edit", "reply", "steps"];
+  let strip = $derived.by(() => {
+    if (parts.length <= STRIP_BLOCKS) return parts;
+    const stretch = Math.ceil(parts.length / STRIP_BLOCKS);
+    const blocks: Part[] = [];
+    for (let start = 0; start < parts.length; start += stretch) {
+      const inside = parts.slice(start, start + stretch);
+      const kind = MOST_TELLING.find((candidate) => inside.some((part) => part.kind === candidate));
+      blocks.push({ ...inside.find((part) => part.kind === kind)!, size: 1 });
+    }
+    return blocks;
+  });
+
+  function promptWords(messageIndex: number, length: number): string {
+    const text = messages[messageIndex].text;
+    return extractSlashCommand(text) ?? (formatFirstPrompt(text, length) || "Image");
+  }
+
+  function partLabel(part: Part): string {
+    const time = formatTimeOnly(messages[part.messageIndex].timestamp);
+    return [part.kind === "you" ? promptWords(part.messageIndex, 80) : PART_NAMES[part.kind], time].filter(Boolean).join(", ");
+  }
+
+  async function showPart(part: Part) {
+    if (part.kind === "failure") {
+      showFailure(part.failureIndex);
+      return;
+    }
+    tab = "conversation";
+    if (shownMessages && !shownMessages.has(part.messageIndex)) sift = "all";
+    await tick();
+    const slot = scrollContainer?.querySelector(`[data-msg-index="${part.messageIndex}"]`);
+    if (!slot) return;
+    const blocks = [...slot.querySelectorAll<HTMLElement>("[data-block]")].filter((block) => Number(block.dataset.block) <= part.blockIndex);
+    const target = blocks[blocks.length - 1] ?? slot;
+    if (part.kind === "edit" && target instanceof HTMLDetailsElement) target.open = true;
+    settle(() => target.scrollIntoView({ block: "start" }));
+  }
+
+  // Your prompts, each with what came of it.
+  let outline = $derived.by(() => {
+    const stops: { prompt: Part; edits: Part[]; failures: Part[] }[] = [];
+    for (const part of parts) {
+      if (part.kind === "you") stops.push({ prompt: part, edits: [], failures: [] });
+      const stop = stops[stops.length - 1];
+      if (part.kind === "edit") stop?.edits.push(part);
+      if (part.kind === "failure") stop?.failures.push(part);
+    }
+    return stops;
+  });
+
+  type Sift = "all" | "prompts" | "replies" | "edits" | "failures";
+  const SIFTS: { value: Sift; label: string; kind?: PartKind }[] = [
+    { value: "all", label: "Everything" },
+    { value: "prompts", label: "Your prompts", kind: "you" },
+    { value: "replies", label: "Replies", kind: "reply" },
+    { value: "edits", label: "Edits", kind: "edit" },
+    { value: "failures", label: "Failures", kind: "failure" },
+  ];
+  let sift: Sift = $state("all");
+  // Null shows everything.
+  let shownMessages = $derived.by(() => {
+    const kind = SIFTS.find((option) => option.value === sift)?.kind;
+    return kind ? new Set(parts.filter((part) => part.kind === kind).map((part) => part.messageIndex)) : null;
+  });
+
+  let menuOpen = $state(false);
+  let menuButton: HTMLButtonElement | undefined = $state();
+
+  function closeMenuOnEscape(event: KeyboardEvent) {
+    if (event.key !== "Escape" || !menuOpen) return;
+    event.stopPropagation();
+    menuOpen = false;
+    menuButton?.focus();
   }
 
   async function handleTabKeys(event: KeyboardEvent) {
@@ -156,11 +282,10 @@
   let showAllActivity = $state(false);
   // With both panels hidden the chat is for reading, so the search bar waits until ⌘F asks for it.
   let searchOpen = $state(false);
-  let toolName = $derived(session ? formatToolName(session.tool) : "");
+  let toolName = $derived(session ? formatToolName(toolOf(session)) : "");
   let hookFailures = $derived(stats ? stats.hooks.reduce((sum, hook) => sum + hook.failures, 0) : 0);
-  // Saving copies a Claude Code transcript past its cleanup. No such cleanup is known for
-  // Codex, and its compressed files aren't archived yet.
-  let canSave = $derived(session?.tool === "claude");
+  // A thread from ChatGPT is a saved copy already.
+  let canSave = $derived(!!session && !session.chatgpt_url);
 
   let fileChanges: FileChange[] = $state([]);
   let fileChangesLoaderGeneration = 0;
@@ -432,12 +557,6 @@
   });
   let showScrollTop = $state(false);
   let showScrollBottom = $state(false);
-  let searchScope: SearchScope = $state("all");
-
-  function setSearchScope(value: SearchScope) {
-    searchScope = value;
-  }
-
   // ── Lightbox for full-size image viewing ──
   let lightboxUrl: string | null = $state(null);
   let lightboxLabel = $state("");
@@ -471,7 +590,8 @@
       subagentsLoaded = false;
       toolResults = {};
       lastScrolledKey = "";
-      searchScope = "all";
+      sift = "all";
+      menuOpen = false;
       searchOpen = false;
       messageSearchQuery = initialSearch;
       appliedSearchQuery = initialSearch;
@@ -567,14 +687,13 @@
     });
   }
 
-  // Which messages hold every searched word, within the chosen scope. Only they get highlighted.
+  // Which messages hold every searched word, among those the filter shows. Only they get highlighted.
   let matchedMessages = $derived.by(() => {
     const words = searchWords(appliedSearchQuery);
     const matched = new Set<number>();
     if (words.length === 0) return matched;
     messages.forEach((message, index) => {
-      if (searchScope === "user" && message.role !== "user") return;
-      if (searchScope === "assistant" && message.role !== "assistant") return;
+      if (shownMessages && !shownMessages.has(index)) return;
       const text = message.text.toLowerCase();
       if (words.every((word) => text.includes(word))) matched.add(index);
     });
@@ -590,7 +709,7 @@
   let lastSearchKey = "";
 
   function collectHits() {
-    hits = [...(scrollContainer?.querySelectorAll("mark.search-mark") ?? [])];
+    hits = [...(scrollContainer?.querySelectorAll(".message-slot:not(.sifted-out) mark.search-mark") ?? [])];
     hitCount = hits.length;
   }
 
@@ -625,7 +744,7 @@
 
   $effect(() => {
     const query = appliedSearchQuery;
-    const searchKey = `${navigation}|${query}|${searchScope}`;
+    const searchKey = `${navigation}|${query}|${sift}`;
     const hasMessages = matchedMessages.size > 0 || messages.length > 0;
     const targetTimestamp = query === initialSearch ? scrollToTimestamp : null;
     tick().then(() => {
@@ -763,7 +882,7 @@
   }
 </script>
 
-<svelte:window onkeydown={handleGlobalKeydown} />
+<svelte:window onkeydown={handleGlobalKeydown} onclick={() => (menuOpen = false)} />
 
 {#snippet closeIcon()}
   <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
@@ -775,25 +894,28 @@
   {#if !session}
     <div class="empty-state">
       {#if readingHistory}
-        <h2>Reading your session history</h2>
+        <h2 class="big">Reading your session history</h2>
         <div class="progress empty-progress" role="progressbar" aria-label="Reading sessions"></div>
-        <p>Evertusk is going through every Claude Code, Codex and OpenCode session on this Mac. The first load takes the longest.</p>
+        <p>Catlog is going through every Claude Code, Codex and OpenCode session on this Mac. The first load takes the longest.</p>
       {:else if loadError}
-        <h2>Couldn't read your session history</h2>
+        <h2 class="big">Couldn't read your session history</h2>
         <p>{loadError}</p>
       {:else if !hasSessions}
-        <h2>No sessions yet</h2>
-        <p>Evertusk reads the history Claude Code, Codex and OpenCode keep on this Mac. Run any of them, or sign in to the ChatGPT app, and sessions appear here.</p>
+        <h2 class="big">No sessions yet</h2>
+        <p>Catlog reads the history Claude Code, Codex and OpenCode keep on this Mac. Run any of them, or sign in to the ChatGPT app, and sessions appear here.</p>
       {:else}
-        <h2>Pick a session</h2>
+        <h2 class="big">Pick a session</h2>
         <p>Choose one from the list, or press <kbd>⌘K</kbd> to search everything you and your agents have written.</p>
       {/if}
     </div>
   {:else}
-    <div class="conversation-main">
+    <div class="conversation-main {clothClass(toolOf(session), session.session_id)}">
     <header class="session-header">
       {#if saveError}
         <div class="header-notice notice-error" role="alert">{saveError}</div>
+      {/if}
+      {#if resumeError}
+        <div class="header-notice notice-error" role="alert">{resumeError}</div>
       {/if}
       {#if reloadProblem}
         <div class="header-notice notice-error" role="alert">
@@ -815,9 +937,49 @@
           <button class="nav-btn" onclick={() => (exportedPath = "")} aria-label="Dismiss">{@render closeIcon()}</button>
         </div>
       {/if}
+      <div class="title-line">
+      {#if !chatOnly}<h1 class="session-title big">{sessionTitle(session)}</h1>{/if}
+      <div class="session-actions">
+        {#if hasNewActivity}
+          <button class="btn header-action-btn new-activity" onclick={() => onRefresh?.()} disabled={refreshing}>
+            <i class="lamp" aria-hidden="true"></i>New activity
+          </button>
+        {/if}
+        <button class="btn main-action header-action-btn resume-btn" onclick={() => onResume?.()} title={session.chatgpt_url ? "Open this thread in ChatGPT" : resumeCommand}>{resumeLabel(session)}</button>
+        {#if canSave}
+          <button
+            class="btn header-action-btn save-btn"
+            class:save-btn-saved={saved}
+            onclick={() => onToggleSave?.()}
+            title={saved
+              ? saveLocked
+                ? "Saved on this Mac. It stays saved while you have bookmarks in it."
+                : "Saved on this Mac. Click to remove the copy."
+              : "Keep a full copy on this Mac"}
+          >{saved ? "Saved" : "Save"}</button>
+        {/if}
+        <button class="btn header-action-btn" onclick={() => exportToMarkdown()} disabled={exporting || messages.length === 0} title={messages.length === 0 ? "Nothing to export yet" : "Export as Markdown"}>
+          {exporting ? "Exporting…" : "Export"}
+        </button>
+        <!-- svelte-ignore a11y_no_static_element_interactions -->
+        <div class="more" onkeydown={closeMenuOnEscape}>
+          <button class="more-btn" bind:this={menuButton} aria-label="More" title="More" aria-expanded={menuOpen} onclick={(event) => { event.stopPropagation(); menuOpen = !menuOpen; }}>
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" aria-hidden="true"><path d="M5 12h.01M12 12h.01M19 12h.01" /></svg>
+          </button>
+          {#if menuOpen}
+            <div class="menu">
+              {#if !session.chatgpt_url}<button onclick={() => copyToClipboard(resumeCommand)}>Copy the resume command</button>{/if}
+              <button onclick={() => { copiedDetail = ""; showDetails = true; }}>Folder, ID and details</button>
+              <button class="activity-toggle" onclick={() => (showAllActivity = !showAllActivity)}>{showAllActivity ? "Fold every step" : "Open every step"}</button>
+              <button class="reload-btn" onclick={() => onRefresh?.()} disabled={refreshing}>Reload this session</button>
+            </div>
+          {/if}
+        </div>
+      </div>
+      </div>
       {#if !chatOnly}
       <div class="session-info">
-        <strong class="tool-line"><ToolIcon tool={session.tool} size={13} />{toolName}</strong>
+        <strong class="tool-line"><ToolIcon tool={toolOf(session)} size={14} />{formatToolFullName(toolOf(session))}</strong>
         <span title={session.project_path}>{session.project_name || session.project_path}</span>
         {#if sessionDates}<span>{sessionDates}</span>{/if}
         {#if session.forked_from_session_id}
@@ -856,6 +1018,14 @@
       {#if !stats && !statsFailed && !chatOnly}
         <div class="summary summary-loading" role="status">Adding up this session…</div>
       {/if}
+      {#if strip.length > 1 && !chatOnly}
+        <!-- A map for the pointer. The keyboard has the filters, the outline and search. -->
+        <div class="strip" aria-hidden="true">
+          {#each strip as part, partIndex (partIndex)}
+            <button class="part-{part.kind}" style:flex-grow={part.size} tabindex="-1" title={partLabel(part)} onclick={() => showPart(part)}></button>
+          {/each}
+        </div>
+      {/if}
       <div class="tabs-row">
       <div class="tabs" role="tablist" tabindex="-1" aria-label="Session views" onkeydown={handleTabKeys}>
         <button role="tab" aria-selected={tab === "conversation"} tabindex={tab === "conversation" ? 0 : -1} class:active={tab === "conversation"} onclick={() => (tab = "conversation")}>Conversation</button>
@@ -863,35 +1033,6 @@
         <button role="tab" aria-selected={tab === "agents"} tabindex={tab === "agents" ? 0 : -1} class:active={tab === "agents"} onclick={() => (tab = "agents")}>Agents{#if subagents.length > 0}<span>{subagents.length}</span>{/if}</button>
         <button role="tab" aria-selected={tab === "stats"} tabindex={tab === "stats" ? 0 : -1} class:active={tab === "stats"} onclick={() => (tab = "stats")}>Stats</button>
       </div>
-        <div class="session-actions">
-          {#if hasNewActivity}
-            <button class="header-action-btn new-activity" onclick={() => onRefresh?.()} disabled={refreshing}>
-              <i class="lamp" aria-hidden="true"></i>New activity
-            </button>
-          {:else}
-            <button class="header-action-btn icon-only" onclick={() => onRefresh?.()} disabled={refreshing} title="Reload this session" aria-label="Reload this session">
-              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M21 12a9 9 0 0 1-15.74 6.26L3 16M3 12a9 9 0 0 1 15.74-6.26L21 8M21 3v5h-5M3 21v-5h5" /></svg>
-            </button>
-          {/if}
-          <button class="header-action-btn icon-only" onclick={() => { copiedDetail = ""; showDetails = true; }} title="Session details: folder, ID, resume command" aria-label="Session details">
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="10" /><path d="M12 16v-5M12 8h.01" /></svg>
-          </button>
-          {#if canSave}
-            <button
-              class="header-action-btn save-btn"
-              class:save-btn-saved={saved}
-              onclick={() => onToggleSave?.()}
-              title={saved
-                ? saveLocked
-                  ? "Saved on this Mac. It stays saved while you have bookmarks in it."
-                  : "Saved on this Mac. Click to remove the copy."
-                : "Keep a copy that survives Claude Code's cleanup"}
-            >{saved ? "Saved" : "Save"}</button>
-          {/if}
-          <button class="header-action-btn" onclick={() => exportToMarkdown()} disabled={exporting || messages.length === 0} title={messages.length === 0 ? "Nothing to export yet" : "Export as Markdown"}>
-            {exporting ? "Exporting…" : "Export"}
-          </button>
-        </div>
       </div>
     </header>
     {#if refreshing}<div class="progress" role="progressbar" aria-label="Reloading this session"></div>{/if}
@@ -905,7 +1046,7 @@
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
         <input
           type="text"
-          placeholder="Search this session (⌘F)"
+          placeholder="Find in session (⌘F)"
           autocomplete="off"
           spellcheck="false"
           aria-label="Search this session"
@@ -913,29 +1054,6 @@
           bind:this={searchInput}
           onkeydown={handleSearchKeydown}
         />
-        {#if messageSearchQuery}
-        <div class="scope-toggle" role="group" aria-label="Search only in">
-          <button
-            class="scope-chip"
-            class:scope-active={searchScope === "all"} aria-pressed={searchScope === "all"}
-            onclick={() => setSearchScope("all")}
-            title="Search all messages"
-          >All</button>
-          <button
-            class="scope-chip"
-            class:scope-active={searchScope === "user"} aria-pressed={searchScope === "user"}
-            onclick={() => setSearchScope("user")}
-            title="Search only your prompts"
-          >You</button>
-          <button
-            class="scope-chip"
-            class:scope-active={searchScope === "assistant"} aria-pressed={searchScope === "assistant"}
-            onclick={() => setSearchScope("assistant")}
-            title="Search only {toolName}'s responses"
-          >{toolName}</button>
-        </div>
-        {/if}
-        <button class="scope-chip activity-toggle" class:scope-active={showAllActivity} aria-pressed={showAllActivity} onclick={() => (showAllActivity = !showAllActivity)} title="Show every tool call without opening each group">{showAllActivity ? "Fold tools" : "Expand tools"}</button>
         {#if messageSearchQuery}
           <span class="match-count">{hitCount > 0 ? `${currentHit + 1} of ${hitCount}` : "No matches"}</span>
           <button class="nav-btn" onclick={() => stepHit(-1)} title="Previous match (Shift+Enter)" aria-label="Previous match">
@@ -946,6 +1064,11 @@
           </button>
           <button class="nav-btn" onclick={clearSessionSearch} title="Clear search (Esc)" aria-label="Clear search">{@render closeIcon()}</button>
         {/if}
+        <div class="scope-toggle" role="group" aria-label="Show only">
+          {#each SIFTS as option (option.value)}
+            <button class="scope-chip" class:scope-active={sift === option.value} aria-pressed={sift === option.value} onclick={() => (sift = option.value)}>{option.label}</button>
+          {/each}
+        </div>
       </div>
       </div>
     {/if}
@@ -961,11 +1084,13 @@
         {:else if messages.length === 0}
           <div class="empty-messages" class:message-error={!!messageError}>{messageError ? `Couldn't read this session: ${messageError}` : "No messages found in this session"}</div>
         {:else}
+          {#if shownMessages?.size === 0}<div class="empty-messages">Nothing like that in this session.</div>{/if}
           {#each messages as message, index (index)}
             <article
               data-msg-index={index}
               aria-label={messageLabel(message)}
               class:bookmark-flash={flashIndex === index}
+              class:sifted-out={shownMessages !== null && !shownMessages.has(index)}
               class="message-slot"
             >
               <MessageBubble
@@ -984,7 +1109,8 @@
                 {onSessionArchived}
                 assistantLabel={toolName}
                 saveOnBookmark={canSave}
-                expandActivity={showAllActivity}
+                expandActivity={showAllActivity || sift === "edits" || sift === "failures"}
+                only={sift}
               />
             </article>
           {/each}
@@ -1049,49 +1175,49 @@
         {#if stats}
           <div class="stats-grid">
             {#if tokensRecorded}
-              <div class="stat-cell"><div class="stat-label">Input</div><div class="stat-value">{formatTokenCompact(stats.input_tokens)}</div></div>
-              <div class="stat-cell"><div class="stat-label">Output</div><div class="stat-value">{formatTokenCompact(stats.output_tokens)}</div></div>
-              <div class="stat-cell"><div class="stat-label">Cache read</div><div class="stat-value">{formatTokenCompact(stats.cache_read_tokens)}</div></div>
+              <div class="stat-cell"><div class="stat-label">Input</div><div class="stat-value big">{formatTokenCompact(stats.input_tokens)}</div></div>
+              <div class="stat-cell"><div class="stat-label">Output</div><div class="stat-value big">{formatTokenCompact(stats.output_tokens)}</div></div>
+              <div class="stat-cell"><div class="stat-label">Cache read</div><div class="stat-value big">{formatTokenCompact(stats.cache_read_tokens)}</div></div>
             {:else}
-              <div class="stat-cell"><div class="stat-label">Tokens</div><div class="stat-value">Not recorded by ChatGPT</div></div>
+              <div class="stat-cell"><div class="stat-label">Tokens</div><div class="stat-value unknown">Not recorded by ChatGPT</div></div>
             {/if}
             {#if stats.cache_creation_tokens > 0}
-              <div class="stat-cell"><div class="stat-label">Cache write</div><div class="stat-value">{formatTokenCompact(stats.cache_creation_tokens)}</div></div>
+              <div class="stat-cell"><div class="stat-label">Cache write</div><div class="stat-value big">{formatTokenCompact(stats.cache_creation_tokens)}</div></div>
             {/if}
-            <div class="stat-cell"><div class="stat-label">{requestsLabel}</div><div class="stat-value">{stats.assistant_count}</div></div>
-            <div class="stat-cell"><div class="stat-label">Thinking sections</div><div class="stat-value">{stats.thinking_block_count}</div></div>
-            <div class="stat-cell"><div class="stat-label">Active time</div><div class="stat-value">{activeLabel || "Not recorded"}</div></div>
-            <div class="stat-cell"><div class="stat-label">{costWord.charAt(0).toUpperCase() + costWord.slice(1)}</div><div class="stat-value">{costLabel || `Not recorded by ${toolName}`}</div></div>
+            <div class="stat-cell"><div class="stat-label">{requestsLabel}</div><div class="stat-value big">{stats.assistant_count}</div></div>
+            <div class="stat-cell"><div class="stat-label">Thinking sections</div><div class="stat-value big">{stats.thinking_block_count}</div></div>
+            <div class="stat-cell"><div class="stat-label">Active time</div><div class="stat-value" class:big={activeLabel} class:unknown={!activeLabel}>{activeLabel || "Not recorded"}</div></div>
+            <div class="stat-cell"><div class="stat-label">{costWord.charAt(0).toUpperCase() + costWord.slice(1)}</div><div class="stat-value" class:big={costLabel} class:unknown={!costLabel}>{costLabel || `Not recorded by ${toolName}`}</div></div>
             {#if stats.lines_added != null}
-              <div class="stat-cell"><div class="stat-label">Lines changed</div><div class="stat-value">+{stats.lines_added} −{stats.lines_removed ?? 0}</div></div>
+              <div class="stat-cell"><div class="stat-label">Lines changed</div><div class="stat-value big">+{stats.lines_added} −{stats.lines_removed ?? 0}</div></div>
             {/if}
             {#if stats.agent_input_tokens > 0 || stats.agent_output_tokens > 0}
-              <div class="stat-cell"><div class="stat-label">Agents' input</div><div class="stat-value">{formatTokenCompact(stats.agent_input_tokens)}</div></div>
-              <div class="stat-cell"><div class="stat-label">Agents' output</div><div class="stat-value">{formatTokenCompact(stats.agent_output_tokens)}</div></div>
+              <div class="stat-cell"><div class="stat-label">Agents' input</div><div class="stat-value big">{formatTokenCompact(stats.agent_input_tokens)}</div></div>
+              <div class="stat-cell"><div class="stat-label">Agents' output</div><div class="stat-value big">{formatTokenCompact(stats.agent_output_tokens)}</div></div>
             {/if}
             {#if stats.inherited_prompts > 0}
-              <div class="stat-cell"><div class="stat-label">Prompts from parent</div><div class="stat-value">{stats.inherited_prompts}</div></div>
+              <div class="stat-cell"><div class="stat-label">Prompts from parent</div><div class="stat-value big">{stats.inherited_prompts}</div></div>
             {/if}
           </div>
           <p class="scope-note">
-            Tokens, {requestsLabel.toLowerCase()} and tools count the main conversation only{stats.agent_input_tokens > 0 || stats.agent_output_tokens > 0 ? "; agents' tokens are listed on their own" : ""}. Changes also includes what agents and shell commands wrote.
+            Tokens, {requestsLabel === "Turns" ? "turns" : requestsLabel} and tools count the main conversation only{stats.agent_input_tokens > 0 || stats.agent_output_tokens > 0 ? "; agents' tokens are listed on their own" : ""}. Changes also includes what agents and shell commands wrote.
             {#if stats.inherited_prompts > 0}This is a fork, so everything here excludes what it inherited from its parent.{/if}
             {#if costLabel}Cost is {session?.tool === "claude" ? "Claude Code's own estimate" : `as ${toolName} recorded it`}.{/if}
             {#if stats.cost_is_partial || stats.active_is_partial}The session's record is incomplete, so “at least” marks a lower bound.{/if}
           </p>
           {#if stats.tool_counts.length > 0}
-            <h2 class="stats-section-label">Tools</h2>
+            <h2 class="stats-section-label big">Tools</h2>
             <table class="stats-table">
-              <thead><tr><th>Tool</th><th>Calls</th></tr></thead>
+              <thead><tr><th>Tool</th><th></th><th>Calls</th></tr></thead>
               <tbody>
                 {#each stats.tool_counts as tool (tool.name)}
-                  <tr><td>{prettyToolName(tool.name)}</td><td>{tool.count.toLocaleString()}</td></tr>
+                  <tr><td>{prettyToolName(tool.name)}</td><td class="meter" aria-hidden="true"><i style:width="{(tool.count / Math.max(...stats.tool_counts.map((entry) => entry.count))) * 100}%"></i></td><td>{tool.count.toLocaleString()}</td></tr>
                 {/each}
               </tbody>
             </table>
           {/if}
           {#if stats.hooks.length > 0}
-            <h2 class="stats-section-label">Hooks</h2>
+            <h2 class="stats-section-label big">Hooks</h2>
             <table class="stats-table">
               <thead><tr><th>Event</th><th>Runs</th><th>Failed</th></tr></thead>
               <tbody>
@@ -1113,6 +1239,16 @@
     {/if}
     </div>
     </div>
+    {#if outline.length > 1 && tab === "conversation" && !chatOnly}
+      <aside class="outline {clothClass(toolOf(session))}" aria-label="In this session">
+        <h2 class="big">In this session</h2>
+        {#each outline as stop (stop.prompt.messageIndex)}
+          <button class="stop" onclick={() => showPart(stop.prompt)}>{promptWords(stop.prompt.messageIndex, 90)}</button>
+          {#if stop.edits.length > 0}<button class="stop sub" onclick={() => showPart(stop.edits[0])}><i class="part-edit" aria-hidden="true"></i>{stop.edits.length} edit{stop.edits.length === 1 ? "" : "s"}</button>{/if}
+          {#if stop.failures.length > 0}<button class="stop sub" onclick={() => showPart(stop.failures[0])}><i class="part-failure" aria-hidden="true"></i>{stop.failures.length} failed</button>{/if}
+        {/each}
+      </aside>
+    {/if}
   {/if}
 </div>
 
@@ -1120,7 +1256,7 @@
   <dialog class="app-dialog" aria-labelledby="details-title" use:modal={() => (showDetails = false)}>
     <div class="dialog-body details-body">
       <header class="details-head">
-        <h2 id="details-title">Session details</h2>
+        <h2 id="details-title" class="big">Session details</h2>
         <button class="nav-btn" onclick={closeDialog} title="Close (Esc)" aria-label="Close">{@render closeIcon()}</button>
       </header>
       <dl>
@@ -1181,8 +1317,7 @@
   }
 
   .empty-state h2 {
-    font-size: 15px;
-    font-weight: 600;
+    font-size: 24px;
     color: var(--text-primary);
   }
 
@@ -1199,64 +1334,191 @@
      the right for the scroll buttons; the fixed rows give it back once the window is too narrow
      to centre anything. */
   .session-header {
+    display: flex;
+    flex-direction: column;
     flex-shrink: 0;
-    padding: 8px clamp(24px, calc(100% - 898px), 56px) 0 18px;
-    border-bottom: 1px solid var(--border);
+    gap: 9px;
+    padding: 18px clamp(24px, calc(100% - 898px), 56px) 0 18px;
+    background-color: var(--tint);
+    background-image: radial-gradient(90% 170% at 100% 0, rgba(255, 190, 90, 0.13), transparent 65%), linear-gradient(transparent 35%, rgba(0, 0, 0, 0.3));
   }
 
+  :global(html:is([data-theme="light"], [data-theme="bright"])) .session-header { background-image: none; }
+
   .session-header > * {
+    width: 100%;
     max-width: 880px;
     margin-inline: auto;
     padding-left: 6px;
   }
 
-  .chat-only .session-header { padding-top: 0; }
+  .chat-only .session-header { padding-top: 10px; }
+
+  .title-line {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 10px 20px;
+  }
+
+  .chat-only .title-line { justify-content: flex-end; }
+
+  .session-title {
+    display: -webkit-box;
+    flex: 1 1 230px;
+    min-width: 0;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+    overflow-wrap: anywhere;
+    font-size: 26px;
+    text-wrap: balance;
+  }
 
   .session-actions {
+    position: relative;
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
-    gap: 6px;
-    flex-shrink: 0;
+    gap: 7px;
   }
 
-  .header-action-btn {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    min-height: 26px;
-    padding: 4px 10px;
-    background: transparent;
-    border: 1px solid var(--border-strong);
-    border-radius: 5px;
-    font-size: 12px;
-    color: var(--text-secondary);
-    cursor: pointer;
-  }
+  .session-actions .btn:not(.main-action) { background: rgba(0, 0, 0, 0.34); }
+  .session-actions .btn:not(.main-action):hover:not(:disabled) { background: rgba(0, 0, 0, 0.55); }
+  :global(html:is([data-theme="light"], [data-theme="bright"])) .session-actions .btn:not(.main-action) { background: rgba(255, 255, 255, 0.75); }
+  :global(html:is([data-theme="light"], [data-theme="bright"])) .session-actions .btn:not(.main-action):hover:not(:disabled) { background: #fff; }
 
-  .header-action-btn:hover:not(:disabled) {
-    background: var(--bg-hover);
-    color: var(--text-primary);
-  }
-
-  .header-action-btn:disabled { opacity: 0.6; cursor: not-allowed; }
-  .icon-only { padding: 4px 7px; }
-
-  .new-activity {
-    border-color: var(--accent);
-    color: var(--accent-text);
-  }
+  .new-activity,
+  .session-actions .btn.save-btn-saved { color: var(--accent-text); }
 
   .lamp {
-    width: 6px;
-    height: 6px;
+    width: 7px;
+    height: 7px;
     border-radius: 50%;
     background: var(--accent);
   }
 
-  .save-btn-saved {
-    background: var(--accent-soft);
-    border-color: var(--accent);
-    color: var(--accent-text);
+  .more { position: relative; }
+
+  .more-btn {
+    display: grid;
+    place-items: center;
+    width: 32px;
+    height: 32px;
+    background: none;
+    border: none;
+    border-radius: 9px;
+    color: var(--text-secondary);
+    cursor: pointer;
+  }
+
+  .more-btn:hover,
+  .more-btn[aria-expanded="true"] { background: rgba(0, 0, 0, 0.25); color: var(--text-primary); }
+
+  .menu {
+    position: absolute;
+    top: 38px;
+    right: 0;
+    z-index: 30;
+    display: flex;
+    flex-direction: column;
+    width: 226px;
+    padding: 6px;
+    background: var(--bg-elevated);
+    border: 1px solid var(--border-strong);
+    border-radius: 13px;
+  }
+
+  .menu button {
+    min-height: 32px;
+    padding: 0 10px;
+    background: none;
+    border: none;
+    border-radius: 8px;
+    text-align: left;
+    font: 13.5px var(--font-text);
+    color: var(--text-primary);
+    cursor: pointer;
+  }
+
+  .menu button:hover:not(:disabled) { background: var(--border-strong); }
+
+  /* ── The whole session, one block for each part ── */
+  .strip {
+    display: flex;
+    gap: 2px;
+    height: 22px;
+  }
+
+  .strip button {
+    flex: 1 1 0;
+    min-width: 0;
+    padding: 0;
+    border: none;
+    border-radius: 3px;
+    box-shadow: inset 0 -5px 0 rgba(0, 0, 0, 0.16);
+    cursor: pointer;
+    transition: transform 0.15s;
+  }
+
+  .strip button:hover { transform: scaleY(1.3); }
+  .part-you { background: var(--accent); }
+  .part-reply { background: var(--mid); }
+  .part-steps { background: var(--low); }
+  .part-edit { background: var(--mint); }
+  .part-failure { background: var(--red); }
+
+  /* ── Your prompts, in order ── */
+  .outline {
+    flex: 0 0 226px;
+    min-height: 0;
+    padding: 18px 12px;
+    border-left: 1px solid var(--border);
+    overflow-y: auto;
+  }
+
+  .outline h2 { padding: 0 8px 9px; font-size: 16px; }
+
+  .stop {
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    -webkit-box-orient: vertical;
+    width: 100%;
+    overflow: hidden;
+    padding: 0 8px;
+    margin: 5px 0;
+    background: none;
+    border: none;
+    border-radius: 9px;
+    text-align: left;
+    overflow-wrap: anywhere;
+    font: 500 13.5px/1.4 var(--font-text);
+    color: var(--text-primary);
+    cursor: pointer;
+  }
+
+  .stop:hover { color: var(--accent-text); }
+  .stop.sub { display: block; min-height: 24px; margin: 0; padding-left: 20px; font-size: 12.5px; font-weight: 400; color: var(--text-muted); }
+
+  .stop i {
+    display: inline-block;
+    width: 7px;
+    height: 7px;
+    margin-right: 7px;
+    border-radius: 2px;
+  }
+
+  .sifted-out { display: none; }
+
+  @media (max-width: 1240px) {
+    .outline { display: none; }
+  }
+
+  @media (max-width: 1000px) {
+    .session-title { font-size: 21px; }
   }
 
   .header-notice {
@@ -1272,7 +1534,7 @@
 
   .header-notice > span { flex: 1; min-width: 0; }
   .notice-error { color: var(--danger); }
-  .notice-path { font-family: "SF Mono", "Fira Code", monospace; }
+  .notice-path { font-family: var(--font-code); }
 
   .notice-action {
     flex-shrink: 0;
@@ -1297,15 +1559,15 @@
     gap: 0 10px;
     overflow: hidden;
     white-space: nowrap;
-    font-size: 12px;
-    line-height: 18px;
-    color: var(--text-muted);
+    font-size: 13px;
+    line-height: 20px;
+    color: var(--text-secondary);
   }
 
   /* One line, always: facts that don't fit shrink to an ellipsis (full text in their tooltip)
      instead of wrapping onto a hidden second line. */
   .session-info {
-    height: 18px;
+    height: 20px;
     flex-wrap: nowrap;
   }
 
@@ -1330,7 +1592,7 @@
 
   .session-info strong {
     font-weight: 600;
-    color: var(--text-secondary);
+    color: var(--text-primary);
   }
 
   .fork-line {
@@ -1347,7 +1609,7 @@
 
   .summary {
     height: 20px;
-    margin-top: 2px;
+    margin-top: -7px;
     line-height: 20px;
   }
 
@@ -1388,13 +1650,13 @@
 
   .tabs {
     display: flex;
-    gap: 14px;
+    gap: 20px;
     min-width: 0;
   }
 
   /* At 200% zoom the messages need the height more than the summary does. */
   @media (max-height: 500px) {
-    .session-info, .summary { display: none; }
+    .session-info, .summary, .strip { display: none; }
   }
 
   .tab-panel {
@@ -1424,13 +1686,12 @@
   .tabs button {
     display: flex;
     gap: 5px;
-    padding: 7px 0;
+    padding: 5px 0 9px;
     background: none;
     border: none;
-    border-bottom: 2px solid transparent;
-    margin-bottom: -1px;
-    font-size: 13px;
-    color: var(--text-muted);
+    border-bottom: 3px solid transparent;
+    font: 500 14px var(--font-text);
+    color: var(--text-secondary);
     cursor: pointer;
   }
 
@@ -1439,13 +1700,12 @@
   .tabs button.active {
     border-bottom-color: var(--accent);
     color: var(--text-primary);
-    font-weight: 500;
+    font-weight: 600;
   }
 
   .tabs span {
-    font-size: 12px;
     font-variant-numeric: tabular-nums;
-    color: var(--text-muted);
+    color: var(--text-secondary);
   }
 
   .message-search-bar {
@@ -1472,47 +1732,39 @@
   .message-search-bar input {
     flex: 1 1 120px;
     min-width: 0;
-    padding: 5px 9px;
-    background: var(--bg-elevated);
+    height: 30px;
+    padding: 0 9px;
+    background: var(--bg-panel);
     border: 1px solid var(--border);
-    border-radius: 5px;
+    border-radius: 9px;
     outline: none;
-    font-size: 12.5px;
+    font: 13.5px var(--font-text);
     color: var(--text-primary);
   }
 
-  .message-search-bar input:focus { border-color: var(--accent); }
+  .message-search-bar input:focus { border-color: var(--focus); }
   .message-search-bar input::placeholder { color: var(--text-muted); }
 
   .scope-toggle {
-    display: inline-flex;
-    flex-shrink: 0;
-    padding: 2px;
-    gap: 1px;
-    background: var(--bg-elevated);
-    border-radius: 5px;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 3px;
   }
 
   .scope-chip {
     flex-shrink: 0;
-    min-height: 24px;
-    padding: 3px 8px;
+    min-height: 28px;
+    padding: 0 10px;
     background: transparent;
     border: none;
-    border-radius: 4px;
-    font-size: 12px;
-    color: var(--text-muted);
+    border-radius: 99px;
+    font: 500 12.5px var(--font-text);
+    color: var(--text-secondary);
     cursor: pointer;
   }
 
-  .scope-chip:hover { color: var(--text-primary); }
-
-  .scope-chip.scope-active {
-    background: var(--bg-selected);
-    color: var(--text-primary);
-  }
-
-  .activity-toggle { border: 1px solid var(--border); }
+  .scope-chip:hover { background: var(--bg-hover); }
+  .scope-chip.scope-active { background: var(--strong); color: var(--onstrong); }
 
   .match-count {
     flex-shrink: 0;
@@ -1581,7 +1833,7 @@
     /* Reserved even when nothing overflows, so switching tabs doesn't move the column. */
     scrollbar-gutter: stable;
     /* The right gutter keeps the scroll buttons off the text. */
-    padding: 12px 48px 40px 18px;
+    padding: 24px 48px 40px 18px;
   }
 
   .messages-container {
@@ -1623,13 +1875,10 @@
 
   /* Changes keeps its own markup, so it joins the shared column from here. */
   .tab-panel :global(.changes-header) {
-    padding-inline: 18px clamp(24px, calc(100% - 898px), 56px);
-  }
-
-  .tab-panel :global(.changes-header > *) {
-    max-width: 880px;
+    width: 100%;
+    max-width: 960px;
     margin-inline: auto;
-    padding-left: 6px;
+    padding-inline: 24px 56px;
   }
 
   .tab-panel :global(.changes-scroll) {
@@ -1689,18 +1938,19 @@
     justify-content: space-between;
     gap: 16px;
     width: 100%;
-    padding: 9px 4px;
-    background: none;
+    padding: 13px 16px;
+    margin-bottom: 8px;
+    background: var(--bg-panel);
     border: none;
-    border-bottom: 1px solid var(--border);
+    border-radius: 12px;
     text-align: left;
-    font-size: 13px;
+    font: 14px var(--font-text);
     color: var(--text-primary);
     cursor: pointer;
   }
 
   .agents li button:hover { background: var(--bg-hover); }
-  .agents b { flex: 1; min-width: 0; font-weight: 500; overflow-wrap: anywhere; }
+  .agents b { flex: 1; min-width: 0; font-weight: 600; overflow-wrap: anywhere; }
   .agents li span { flex-shrink: 0; font-size: 12px; color: var(--text-muted); }
 
   .agents summary {
@@ -1729,16 +1979,16 @@
 
   .stat-value {
     margin-top: 1px;
-    font-size: 15px;
-    font-weight: 500;
+    font-size: 24px;
     font-variant-numeric: tabular-nums;
     color: var(--text-primary);
   }
 
+  .stat-value.unknown { padding-top: 5px; font-size: 14px; color: var(--text-secondary); }
+
   .stats-section-label {
-    margin: 24px 0 6px;
-    font-size: 13px;
-    font-weight: 600;
+    margin: 26px 0 6px;
+    font-size: 19px;
     color: var(--text-primary);
   }
 
@@ -1771,6 +2021,16 @@
     overflow-wrap: anywhere;
   }
 
+  .stats-table .meter { width: 60%; }
+
+  .meter i {
+    display: block;
+    height: 12px;
+    min-width: 3px;
+    background: var(--mid);
+    border-radius: 4px;
+  }
+
   .details-body { padding: 16px 20px 18px; }
 
   .details-head {
@@ -1780,7 +2040,7 @@
     margin-bottom: 8px;
   }
 
-  .details-head h2 { font-size: 14px; font-weight: 600; }
+  .details-head h2 { font-size: 20px; }
 
   dt {
     margin-top: 10px;
@@ -1802,7 +2062,7 @@
     background: var(--bg-app);
     border: 1px solid var(--border);
     border-radius: 5px;
-    font-family: "SF Mono", "Fira Code", monospace;
+    font-family: var(--font-code);
     font-size: 12px;
     line-height: 1.4;
     overflow-wrap: anywhere;

@@ -10,7 +10,7 @@ import puppeteer from "puppeteer-core";
 
 const DIST = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "dist");
 const CHROME = process.env.CHROME_PATH ?? "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
-const MIME_TYPES = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css" };
+const MIME_TYPES = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".woff2": "font/woff2" };
 const sleep = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds));
 
 let failures = 0;
@@ -125,6 +125,13 @@ function installMockBackend(options) {
   const searchHit = (session, sessionName, matched) => ({ session_id: session.session_id, tool: session.tool, project_name: "app", project_path: "/work/app", session_name: sessionName, matched_text: matched, match_source: "message", timestamp: null, jsonl_path: session.jsonl_path });
   const fileEdit = { timestamp: null, action: "edit", old_string: "before", new_string: "after", tool_use_id: "edit", replace_all: false, failed: false };
   const fileChange = { path: "/work/app/a.rs", display_path: "a.rs", edits: [fileEdit], edit_count: 1, read_count: 0 };
+  // edit_count is what the backend sends: applied edits only.
+  const rejectedEdit = { ...fileEdit, failed: true };
+  const partlyRejected = [
+    { path: "/work/app/a.rs", display_path: "a.rs", edits: [fileEdit, fileEdit, rejectedEdit], edit_count: 2, read_count: 0 },
+    { path: "/work/app/b.rs", display_path: "b.rs", edits: [rejectedEdit], edit_count: 0, read_count: 1 },
+    { path: "/work/app/c.rs", display_path: "c.rs", edits: [], edit_count: 0, read_count: 1 },
+  ];
   const toolResult = { content: "boom", is_error: true, persisted_path: null, image_count: 0 };
   window.__backend = {
     calls: [], messageDelay: 0, scanDelay: options.scanDelay ?? 400, changesDelay: 0, archiveFails: false, delays: {}, lastWritten: {}, attacked: false, sanitized: [], intervals: [],
@@ -151,9 +158,9 @@ function installMockBackend(options) {
     },
     get_session_questions: (args) => args.jsonlPath === markdownSession.jsonl_path ? { question: [answeredQuestion] } : {},
     get_session_artifacts: () => ({}),
-    get_session_file_changes: async () => {
+    get_session_file_changes: async (args) => {
       await new Promise((resolve) => setTimeout(resolve, window.__backend.changesDelay));
-      return [];
+      return args.jsonlPath === codexSession.jsonl_path ? partlyRejected : [];
     },
     get_session_stats: (args) => stats(args.jsonlPath),
     list_subagents: () => [subagent],
@@ -161,6 +168,11 @@ function installMockBackend(options) {
     get_tool_results: (args) => args.jsonlPath === searchSession.jsonl_path ? { far_bad: toolResult } : args.jsonlPath.includes("rollout-") ? { shell_bad: toolResult } : (args.jsonlPath.includes("agent-") ? { toolu_shot: { content: "done", is_error: false, persisted_path: null, image_count: 1 } } : {}),
     get_tool_result_images: () => [PIXEL],
     open_external_url: () => null,
+    get_archive_info: () => ({ path: "/archive", session_count: 1, chatgpt_count: 0, total_bytes: 2048, is_custom: false }),
+    resume_session: () => {
+      if (window.__backend.resumeFails) throw "The folder this session ran in is gone: /work/app";
+      return null;
+    },
     get_session_messages: async (args) => {
       await new Promise((resolve) => setTimeout(resolve, window.__backend.messageDelay));
       if (args.jsonlPath === searchSession.jsonl_path) return searchConversation;
@@ -195,7 +207,7 @@ function installMockBackend(options) {
     },
   };
   try {
-    localStorage.setItem("claude-sessions-prefs", JSON.stringify({ hasSeenWelcome: options.welcome !== true, theme: options.theme ?? "dark" }));
+    localStorage.setItem("claude-sessions-prefs", JSON.stringify({ hasSeenWelcome: options.welcome !== true, theme: options.theme ?? "dark", autoSaveSince: options.autoSaveSince ?? null }));
     localStorage.setItem("claude-sessions-bookmarks", JSON.stringify(options.bookmarks ?? []));
   } catch {
     // Only the welcome dialog depends on this; the checks below would flag a real problem.
@@ -215,7 +227,7 @@ async function openApp(options = {}, viewport = { width: 1200, height: 800 }) {
   await page.setRequestInterception(true);
   page.on("request", (request) => {
     const url = new URL(request.url());
-    if (url.hostname !== "evertusk.test") {
+    if (url.hostname !== "catlog.test") {
       request.abort();
       return;
     }
@@ -227,7 +239,7 @@ async function openApp(options = {}, viewport = { width: 1200, height: 800 }) {
     request.respond({ status: 200, contentType: MIME_TYPES[path.extname(file)] ?? "application/octet-stream", body: fs.readFileSync(file) });
   });
   page.on("pageerror", (pageError) => pageErrors.push(String(pageError)));
-  await page.goto("http://evertusk.test/");
+  await page.goto("http://catlog.test/");
 }
 
 const listReady = () => page.waitForFunction(() => document.querySelector(".board .row") && !document.querySelector(".reading"));
@@ -268,6 +280,12 @@ const click = (selector, containing = "") =>
     selector,
     containing
   );
+// Actions behind the reader's More button.
+async function fromMenu(selector) {
+  if ((await count(".menu")) === 0) await click(".more-btn");
+  await sleep(50);
+  await click(selector);
+}
 const calls = (command) => page.evaluate((name) => window.__backend.calls.filter((call) => call.command === name), command);
 
 await openApp();
@@ -290,12 +308,13 @@ check("the session pane says it's reading", (await text(".empty-state")).include
 check("the rail doesn't claim there are no projects", !(await text(".projects")).includes("No projects"));
 await page.waitForSelector(".board .row:not(.skeleton)");
 await page.waitForFunction(() => !document.querySelector(".board .reading"));
-check("loading indicators clear", (await count(".board .progress")) === 0 && !(await text(".empty-state")).includes("Reading"));
+check("loading indicators clear", (await count(".board .progress")) === 0 && (await count(".empty-state")) === 0);
+check("the library opens once everything is read", (await text(".library h1"))?.length > 0 && (await count(".library .panel .entry")) > 0);
 
 // One folder is one project, with every tool's sessions mixed in the list.
 check("a folder used by two tools is one project with every session", (await text(".projects .row .count")) === "3");
 check("sessions from both tools share the list", new Set(await page.evaluate(() => [...document.querySelectorAll(".board .tool")].map((tool) => tool.textContent))).size === 2);
-check("a moved folder says so in words", (await text(".projects .row.missing"))?.includes("not on disk"));
+check("a moved folder says so in words", (await text(".projects .row.missing"))?.includes("gone"));
 await click(".tool-filter button", "Codex");
 await sleep(50);
 check("the tool filter narrows the list", (await count(".board .row")) === 1 && (await text(".board .row .title")) === "Codex session");
@@ -337,13 +356,18 @@ check("Changes doesn't claim nothing changed while it's still reading", (await t
 await click(".tabs button", "Conversation");
 await page.evaluate(() => (window.__backend.changesDelay = 0));
 await sleep(30);
-await click(".header-action-btn.icon-only");
+await fromMenu(".reload-btn");
 await sleep(1300);
 check("refresh during a load doesn't stick on Loading", (await count(".loading-state")) === 0 && (await count(".assistant-row")) === 1);
 await page.evaluate(() => (window.__backend.messageDelay = 0));
 
 // Tool activity folds to one line; a whole file's worth of tool calls stays out of the way.
 check("activity starts folded", (await count(".activity")) > 0 && (await count(".activity[open]")) === 0);
+
+// The coffee link is on every screen, and opens the browser rather than the app's window.
+await click(".footer a", "Buy me a coffee");
+await sleep(50);
+check("the coffee link opens in the browser", (await calls("open_external_url")).some((call) => JSON.stringify(call).includes("buymeacoffee.com/thehotpath")));
 
 // Markdown fidelity.
 const prose = await page.evaluate(() => document.querySelector(".assistant-content").textContent);
@@ -365,12 +389,12 @@ await click(".compaction-details summary");
 await sleep(100);
 await click(".compaction-content a");
 await sleep(100);
-check("compaction link doesn't navigate the app", page.url().startsWith("http://evertusk.test"), page.url());
+check("compaction link doesn't navigate the app", page.url().startsWith("http://catlog.test"), page.url());
 let opened = await calls("open_external_url");
 check("compaction link opens externally", opened.some((call) => call.args.url === "https://example.com/summary"));
 await click(".assistant-content a", "docs");
 await sleep(100);
-check("message link doesn't navigate the app", page.url().startsWith("http://evertusk.test"), page.url());
+check("message link doesn't navigate the app", page.url().startsWith("http://catlog.test"), page.url());
 await click(".compaction-content .code-copy-btn");
 await sleep(100);
 const copies = await calls("plugin:clipboard-manager|write_text");
@@ -430,7 +454,7 @@ check("a failed save shows its reason", (await text(".header-notice"))?.includes
 await click(".tabs button", "Stats");
 await sleep(50);
 await page.evaluate(() => (window.__backend.archiveFails = false));
-await click(".header-action-btn.icon-only");
+await fromMenu(".reload-btn");
 await sleep(150);
 check("a refresh doesn't change the tab", (await text(".tabs button.active")).includes("Stats"));
 
@@ -444,14 +468,24 @@ check("your messages sit on the right, the agent's on the left", await page.eval
   const container = document.querySelector(".message-slot").getBoundingClientRect();
   return Math.abs(mine.right - container.right) < 8 && getComputedStyle(document.querySelector(".assistant-content")).backgroundColor === "rgba(0, 0, 0, 0)";
 }));
-check("search scopes stay out of the way until you search", (await count(".scope-toggle")) === 0, await page.evaluate(() => document.querySelector(".message-search-bar input")?.value ?? "no bar"));
-await page.type(".message-search-bar input", "needle");
-await sleep(250);
-check("the session's search filter names its own tool", (await text(".scope-toggle")).includes("Codex") && !(await text(".scope-toggle")).includes("Claude"));
-await page.evaluate(() => document.querySelector(".message-search-bar input").focus());
-await page.keyboard.press("Escape");
+// The filters above the conversation show one kind of thing at a time.
+const visibleMessages = () => page.evaluate(() => [...document.querySelectorAll(".message-slot:not(.sifted-out)")].map((slot) => slot.innerText).join("\n"));
+await click(".scope-chip", "Your prompts");
 await sleep(80);
-check("Codex sessions offer no Save", (await count(".save-btn")) === 0);
+check("the prompts filter shows only what you asked", (await visibleMessages()).includes("needle at the start") && !(await visibleMessages()).includes("All done."), await visibleMessages());
+await click(".scope-chip", "Failures");
+await sleep(80);
+check("the failures filter opens what failed", (await visibleMessages()).includes("cargo test") && !(await visibleMessages()).includes("needle at the start"), await visibleMessages());
+await click(".scope-chip", "Everything");
+await sleep(80);
+check("Everything shows it all again", (await count(".sifted-out")) === 0);
+check("Codex sessions can be saved too", (await text(".save-btn")) === "Save");
+await click(".save-btn");
+await sleep(100);
+check("saving a Codex session copies its transcript", (await calls("archive_session")).at(-1)?.args.jsonlPath === "/codex/rollout-codex.jsonl");
+await click(".resume-btn");
+await sleep(100);
+check("Resume says which session, tool and folder", JSON.stringify((await calls("resume_session"))[0]?.args) === JSON.stringify({ tool: "codex", sessionId: "codex", folder: "/work/app", jsonlPath: "/codex/rollout-codex.jsonl", terminal: "Terminal" }), JSON.stringify(await calls("resume_session")));
 const foldLine = await text(".activity summary");
 check("a fold summarises in plain words", foldLine.includes("Ran 2 commands") && foldLine.includes("made 1 edit"), foldLine);
 check("a fold shows its failures", foldLine.includes("1 failed"), foldLine);
@@ -465,6 +499,15 @@ await page.type(".message-search-bar input", "cargo test");
 await sleep(350);
 check("a search match inside a fold opens it", (await count(".activity[open]")) === 1);
 await page.keyboard.press("Escape");
+await sleep(50);
+
+// Rejected edits are counted once, on their own, and their files aren't called "only read".
+await click(".tabs button", "Changes");
+await page.waitForSelector(".changes-summary");
+const changesSummary = (await text(".changes-summary")).replace(/\s+/g, " ").trim();
+check("rejected edits don't count as edits", changesSummary === "1 file edited, 2 edits, 2 not applied, 1 file only read", changesSummary);
+check("a file whose edits were all rejected is still listed", (await page.evaluate(() => [...document.querySelectorAll(".file-row")].map((row) => row.textContent).join("|"))).includes("b.rs"));
+await click(".tabs button", "Conversation");
 await sleep(50);
 
 // Coming back to the conversation keeps your place and your search.
@@ -515,7 +558,16 @@ await sleep(150);
 // The title bar toggles hide each side panel, and nothing gets stranded.
 const shown = (selector) => page.evaluate((target) => getComputedStyle(document.querySelector(target)).display !== "none", selector);
 check("there is no full screen button", (await count(".full-btn")) === 0);
-check("the session's name is in the title bar", (await text(".titlebar .session-title")) === "Codex session");
+check("open sessions have tabs in the title bar", (await text(".open-tab.current")).includes("Codex session") && (await count(".open-tab")) === 3, await text(".tabs-bar"));
+await click(".open-tab .tab-name", "Live session");
+await sleep(150);
+check("a tab goes back to its session", (await text(".session-title")) === "Live session" && (await count(".open-tab")) === 3);
+await click(".open-tab.current .tab-close");
+await sleep(150);
+check("closing a tab shows the one beside it", (await count(".open-tab")) === 2 && (await text(".session-title")) !== "Live session", await text(".session-title"));
+await click(".open-tab .tab-name", "Codex session");
+await page.waitForSelector(".user-bubble");
+await sleep(150);
 await page.hover(".rail-toggle");
 await sleep(60);
 check("the toggle's tooltip names it and its shortcut", (await text(".rail-toggle .tip")).includes("Toggle projects") && (await shown(".rail-toggle .tip")));
@@ -540,28 +592,13 @@ await page.keyboard.down("Meta");
 await page.keyboard.press("k");
 await page.keyboard.up("Meta");
 await sleep(80);
-check("⌘K brings back a hidden search box", (await shown(".sidebar")) && (await page.evaluate(() => document.activeElement?.closest(".search") !== null)));
+check("⌘K brings back a hidden search box", (await shown(".board")) && (await page.evaluate(() => document.activeElement?.closest(".search") !== null)));
 await page.evaluate(() => document.activeElement?.blur());
-await page.keyboard.down("Meta");
-await page.keyboard.press("2");
-await page.keyboard.up("Meta");
-await sleep(60);
-check("⌘2 toggles the session list", await shown(".board"));
-await page.keyboard.down("Meta");
-await page.keyboard.press("1");
-await page.keyboard.up("Meta");
-await sleep(60);
-check("⌘1 toggles projects", !(await shown(".sidebar")));
-await click(".rail-toggle");
-await sleep(60);
-await click(".list-toggle");
-await sleep(40);
-await page.type(".search input", "er");
-await sleep(30);
-check("searching brings the list back right away", await shown(".board"));
-await page.evaluate(() => document.querySelector(".search input").focus());
-await page.keyboard.press("Escape");
-await sleep(600);
+await pressWithMeta("2");
+check("⌘2 toggles the session list", !(await shown(".board")));
+await pressWithMeta("1");
+check("⌘1 toggles projects", await shown(".sidebar"));
+await pressWithMeta("2");
 
 // On a wide window the chat is centred, not pinned to one side with empty space on the other.
 await page.setViewport({ width: 1800, height: 900 });
@@ -611,6 +648,7 @@ for (const [width, height] of [[1200, 800], [800, 600]]) {
   }
 }
 check("the session replaces the list at 800px", (await count(".board")) === 0 || (await page.evaluate(() => getComputedStyle(document.querySelector(".board")).display)) === "none");
+await pressWithMeta("k");
 await page.type(".search input", "er");
 await sleep(600);
 check("searching at 800px brings the results into view", await page.evaluate(() => getComputedStyle(document.querySelector(".board")).display !== "none" && document.querySelectorAll(".row.result").length > 0));
@@ -651,16 +689,19 @@ await sleep(450);
 await click(".row.result", "Codex hit");
 await reopenChecks("a search hit in the open session");
 
-// Fold tools folds, and a fold that search opened closes with the search.
+// Folding every step folds, and a fold that search opened closes with the search.
 await openApp();
 await listReady();
 await openSession("Codex session");
-await click(".activity-toggle");
+await fromMenu(".activity-toggle");
 await sleep(80);
-check("Expand tools opens the folds", (await count(".activity[open]")) === 1 && (await text(".activity-toggle")) === "Fold tools");
-await click(".activity-toggle");
+check("Open every step opens the folds", (await count(".activity[open]")) === 1);
+await click(".more-btn");
+await sleep(50);
+check("the menu then offers to fold them", (await text(".activity-toggle")) === "Fold every step");
+await fromMenu(".activity-toggle");
 await sleep(80);
-check("Fold tools folds them again", (await count(".activity[open]")) === 0 && (await text(".activity-toggle")) === "Expand tools");
+check("Fold every step folds them again", (await count(".activity[open]")) === 0);
 await page.type(".message-search-bar input", "cargo test");
 await sleep(300);
 check("search opens the fold holding a match", (await count(".activity[open]")) === 1);
@@ -669,9 +710,9 @@ await sleep(100);
 check("the fold closes when the search does", (await count(".activity[open]")) === 0);
 await click(".activity summary");
 await sleep(80);
-await click(".activity-toggle");
+await fromMenu(".activity-toggle");
 await sleep(50);
-await click(".activity-toggle");
+await fromMenu(".activity-toggle");
 await sleep(80);
 check("a fold you opened yourself stays open", (await count(".activity[open]")) === 1);
 
@@ -692,9 +733,10 @@ check("⌘2 brings it back", await boardShown());
 await click(".list-toggle");
 await sleep(450);
 check("the title-bar toggle hides it too", !(await boardShown()) && (await calls("global_search")).length === searchesBefore);
+await pressWithMeta("k");
 await page.type(".search input", "x");
 await sleep(50);
-check("typing again brings the results back", await boardShown());
+check("searching again brings the results back", await boardShown());
 
 // Slow-then-fast: whatever you opened last wins, whichever answer arrives last.
 await openApp();
@@ -783,10 +825,10 @@ check("markup in a message stays text", await page.evaluate(() => {
 }));
 const panelText = () => page.evaluate(() => document.querySelector(".messages-container").textContent);
 check("a failed hook shows, a quiet one doesn't", (await panelText()).includes("A hook broke") && !(await panelText()).includes("A quiet hook ran"));
-await click(".activity-toggle");
+await fromMenu(".activity-toggle");
 await sleep(80);
-check("Expand tools shows the quiet hook too", (await panelText()).includes("A quiet hook ran"));
-await click(".activity-toggle");
+check("Open every step shows the quiet hook too", (await panelText()).includes("A quiet hook ran"));
+await fromMenu(".activity-toggle");
 await sleep(80);
 await page.evaluate(() => document.querySelector(".assistant-row .bookmark-btn").click());
 await sleep(100);
@@ -849,7 +891,7 @@ const openers = {
     await sleep(80);
   },
   "Session details": async () => {
-    await click(".header-action-btn[aria-label='Session details']");
+    await fromMenu(".menu button:nth-child(2)");
     await sleep(80);
   },
 };
@@ -898,6 +940,7 @@ await sleep(100);
 check("Esc from search with nothing open keeps the list at 800x600", await paneShown(".board"));
 await openSession("Codex session");
 check("the session fills the window at 800x600", (await paneShown(".main-content")) && !(await paneShown(".board")) && (await paneShown(".back")));
+await pressWithMeta("k");
 await page.type(".search input", "er");
 await sleep(450);
 check("searching shows results at 800x600", (await paneShown(".board")) && !(await paneShown(".main-content")));
@@ -925,12 +968,12 @@ await click(".summary button.bad", "tool failure");
 await sleep(500);
 check("a failure jump scrolls to a failure far away", (await text(".failure-current"))?.includes("far away failure") && (await reallyVisible(".failure-current")), await text(".failure-current"));
 
-// "Now" and New activity read the file's time; dates and order read the last message.
+// "Running" and New activity read the file's time; dates and order read the last message.
 await openApp({ extra: "times" });
 await listReady();
 const rowTime = (title) => page.evaluate((needle) => [...document.querySelectorAll(".board .row")].find((row) => row.textContent.includes(needle))?.querySelector(".time").textContent.trim(), title);
-check("a recently written file lights Now", (await rowTime("Still being written")) === "Now", await rowTime("Still being written"));
-check("a quiet file doesn't", (await rowTime("Long quiet")) !== "Now", await rowTime("Long quiet"));
+check("a recently written file says Running", (await rowTime("Still being written")) === "Running", await rowTime("Still being written"));
+check("a quiet file doesn't", (await rowTime("Long quiet")) !== "Running", await rowTime("Long quiet"));
 check("the list sorts by the last message, not the file", await page.evaluate(() => {
   const titles = [...document.querySelectorAll(".board .row .title")].map((title) => title.textContent);
   return titles.indexOf("Long quiet") < titles.indexOf("Still being written");
@@ -949,7 +992,7 @@ await click(".new-activity");
 await sleep(700);
 check("reloading clears New activity", (await count(".new-activity")) === 0);
 
-// A bookmark opens its session at its message. A Codex one saves nothing, because Codex isn't archived.
+// A bookmark opens its session at its message, and saves the session whichever tool ran it.
 await openApp({ extra: "search", bookmarks: [{ id: "far", role: "assistant", text: "the last needle", preview: "The far one", project_path: "/work/app", project_name: "app", session_id: "search", jsonl_path: "/p/search.jsonl", timestamp: "2026-01-02T00:02:00Z", created_at: 1 }] });
 await listReady();
 await page.keyboard.press("b");
@@ -965,7 +1008,7 @@ await listReady();
 await openSession("Codex session");
 await page.evaluate(() => document.querySelector(".assistant-row .bookmark-btn").click());
 await sleep(100);
-check("bookmarking a Codex message saves nothing", (await calls("archive_session")).length === 0);
+check("bookmarking a Codex message saves its session", (await calls("archive_session")).length === 1);
 
 // A bookmark whose session has gone says so and can be removed.
 const goneBookmark = { id: "gone", role: "user", text: "old", preview: "An old prompt", project_path: "/gone", project_name: "gone", session_id: "no-such-session", jsonl_path: "/gone/s.jsonl", timestamp: "2026-01-01T00:00:00Z", created_at: 1 };
@@ -979,6 +1022,34 @@ check("a gone bookmark says why it can't open", (await text(".gone"))?.includes(
 await click(".remove-text");
 await sleep(80);
 check("a gone bookmark can be removed", (await count(".bookmark")) === 0 && (await page.evaluate(() => localStorage.getItem("claude-sessions-bookmarks"))) === "[]");
+
+// The library: a project's own page, Saved, and a Resume that can't.
+await openApp();
+await listReady();
+await click(".projects .row", "app");
+await sleep(100);
+check("a project opens its own page", (await text(".library h1")) === "app" && (await text(".board-head h2")) === "app", await text(".library h1"));
+await page.evaluate(() => (window.__backend.resumeFails = true));
+await click(".library .actions .btn", "Resume");
+await sleep(100);
+check("a Resume that can't says why", (await text(".library .problem"))?.includes("folder this session ran in is gone"), await text(".library .problem"));
+await click(".library .actions .btn", "Read it");
+await page.waitForSelector(".message-slot");
+check("Read it opens the session", (await count(".open-tab.current")) === 1);
+await click(".sidebar .views button", "Saved");
+await sleep(100);
+check("Saved says what's kept and where", (await text(".library h1")) === "Yours to keep" && (await text(".settings-card .path")) === "/archive", await text(".settings-card .path"));
+
+// Turning on auto-save copies sessions that go quiet from then on, not the whole history.
+const savedIds = async () => (await calls("archive_session")).map((call) => call.args.sessionId).sort().join();
+await click(".settings-card .switch");
+await sleep(50);
+check("the auto-save switch turns on", (await page.evaluate(() => document.querySelector(".settings-card .switch").getAttribute("aria-checked"))) === "true");
+check("turning it on saves nothing old", (await savedIds()) === "", await savedIds());
+await openApp({ extra: "times", autoSaveSince: Date.now() - 2 * 3600000 });
+await listReady();
+await sleep(300);
+check("auto-save copies a session once it's quiet, and leaves older and running ones", (await savedIds()) === "quiet", await savedIds());
 
 
 check("no uncaught page errors", pageErrors.length === 0, pageErrors.join("; "));

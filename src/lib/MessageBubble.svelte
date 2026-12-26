@@ -12,7 +12,7 @@
     SessionArtifact,
     PlanItem,
   } from "./types";
-  import { prettyToolName, formatTokenCompact, formatDuration, searchWords } from "./format";
+  import { EDIT_TOOLS, formatDuration, formatTokenCompact, prettyToolName, searchWords } from "./format";
   import { copyToClipboard } from "./clipboard";
   import { isBookmarked, toggleBookmark, makeBookmarkId } from "./bookmarks.svelte";
 
@@ -25,6 +25,7 @@
     assistantLabel = "Claude",
     saveOnBookmark = true,
     expandActivity = false,
+    only = "all",
     onImageOpen,
     onAgentOpen,
     onExportFrom,
@@ -43,10 +44,12 @@
     // Who a "user" message is from. In a subagent's log that's its task, not the person.
     userLabel?: string;
     assistantLabel?: string;
-    // Whether bookmarking also archives the session. Only Claude Code sessions are archived.
+    // Whether bookmarking also saves the session. Threads stored in ChatGPT are copied already.
     saveOnBookmark?: boolean;
     // Show every tool run unfolded.
     expandActivity?: boolean;
+    // Which part of a turn to show, while the session is filtered.
+    only?: string;
     onImageOpen?: (url: string, label: string) => void;
     onAgentOpen?: (agentId: string, description: string) => void;
     // When provided, an "Export from here" action exports this message → end.
@@ -286,7 +289,6 @@
     | { kind: "single"; block: Block; index: number }
     | { kind: "activity"; items: { block: Block; index: number }[]; index: number };
 
-  const EDIT_TOOLS = new Set(["Edit", "Write", "MultiEdit", "NotebookEdit"]);
   const COMMAND_TOOLS = new Set(["Bash", "Shell"]);
   const AGENT_TOOLS = new Set(["Agent", "Task", "Workflow"]);
   const SEARCH_TOOLS = new Set(["Grep", "Glob", "WebSearch", "WebFetch", "ToolSearch"]);
@@ -300,9 +302,19 @@
     return false;
   }
 
+  // With the session filtered to one kind of thing, a turn shows only its share of it.
+  function isWanted(block: Block): boolean {
+    if (only === "replies") return block.kind === "text";
+    const failed = block.kind === "tool" && !!block.tool_use_id && !!toolResults?.[block.tool_use_id]?.is_error;
+    if (only === "failures") return failed;
+    if (only === "edits") return block.kind === "tool" && EDIT_TOOLS.has(block.name) && !failed;
+    return true;
+  }
+
   let groups = $derived.by(() => {
     const grouped: Group[] = [];
     assistantBlocks.forEach((block, index) => {
+      if (!isWanted(block)) return;
       if (staysVisible(block)) {
         grouped.push({ kind: "single", block, index });
         return;
@@ -746,8 +758,8 @@
       created_at: Date.now(),
     });
 
-    // Adding a bookmark archives the whole session so it survives Claude Code's
-    // 30-day cleanup and the bookmark stays openable. Fire-and-forget.
+    // Adding a bookmark keeps a copy of the whole session, so the bookmark still opens after the
+    // tool clears its own. Fire-and-forget.
     if (!wasBookmarked && saveOnBookmark) {
       invoke("archive_session", {
         jsonlPath: bookmarkSession.jsonl_path,
@@ -765,6 +777,33 @@
     }
   }
 </script>
+
+{#snippet messageActions()}
+  <div class="message-actions">
+    <span class="sr-only" role="status">{copied ? "Copied" : ""}</span>
+    {#if bookmarkSession}
+      <button class="copy-btn bookmark-btn" class:bookmarked onclick={toggleBookmarkForMessage} title={bookmarked ? "Remove bookmark" : "Save for later"} aria-label="Bookmark message" aria-pressed={bookmarked}>
+        {#if bookmarked}
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="2"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/></svg>
+        {:else}
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/></svg>
+        {/if}
+      </button>
+    {/if}
+    <button class="copy-btn" class:copied onclick={copyText} title="Copy message" aria-label="Copy message">
+      {#if copied}
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M20 6L9 17l-5-5"/></svg>
+      {:else}
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1"/></svg>
+      {/if}
+    </button>
+    {#if onExportFrom}
+      <button class="copy-btn" onclick={() => onExportFrom?.()} title="Export from here to the end (Markdown)" aria-label="Export from this message onward">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3v12"/><path d="m8 11 4 4 4-4"/><path d="M4 21h16"/></svg>
+      </button>
+    {/if}
+  </div>
+{/snippet}
 
 {#if message.role === "compaction"}
   {@const summaryOpen = openSections.has(-1) || textMatches(message.text)}
@@ -826,6 +865,7 @@
           Sent while the agent was working
         </span>
       {/if}
+      {@render messageActions()}
       <span class="timestamp">{messageTime}</span>
       <span class="role-tag">{userLabel}</span>
     </div>
@@ -871,30 +911,6 @@
         {promptExpanded ? "Show less" : "Show full prompt"}{#if !promptExpanded && promptImageCount > 0}&nbsp;· {plural(promptImageCount, "image")}{/if}
       </button>
     {/if}
-    <div class="user-actions">
-      <span class="sr-only" role="status">{copied ? "Copied" : ""}</span>
-      {#if bookmarkSession}
-        <button class="copy-btn bookmark-btn" class:bookmarked onclick={toggleBookmarkForMessage} title={bookmarked ? "Remove bookmark" : "Save for later"} aria-label="Bookmark message" aria-pressed={bookmarked}>
-          {#if bookmarked}
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="2"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/></svg>
-          {:else}
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/></svg>
-          {/if}
-        </button>
-      {/if}
-      <button class="copy-btn" class:copied onclick={copyText} title="Copy message" aria-label="Copy message">
-        {#if copied}
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M20 6L9 17l-5-5"/></svg>
-        {:else}
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1"/></svg>
-        {/if}
-      </button>
-      {#if onExportFrom}
-        <button class="copy-btn" onclick={() => onExportFrom?.()} title="Export from here to the end (Markdown)" aria-label="Export from this message onward">
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3v12"/><path d="m8 11 4 4 4-4"/><path d="M4 21h16"/></svg>
-        </button>
-      {/if}
-    </div>
   </article>
 {:else if message.role === "agent-notification" && message.notification}
   {@const note = message.notification}
@@ -950,13 +966,14 @@
       <ToolIcon tool={assistantLabel.toLowerCase()} size={15} /><span class="claude-label">{assistantLabel}</span>
       {#if message.inherited}<span class="inherited-tag">From the original session</span>{/if}
       <span class="timestamp">{messageTime}</span>
+      {@render messageActions()}
     </div>
     <!-- svelte-ignore a11y_click_events_have_key_events -->
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <div class="assistant-content markdown-body" onclick={handleContentClick} onerrorcapture={replaceBrokenImage}>
       {#snippet renderBlock(block: Block, blockIndex: number)}
         {#if block.kind === "text"}
-          <div class="segment-text">
+          <div class="segment-text" data-block={blockIndex}>
             {@html markedMarkdown(block.text)}
           </div>
         {:else if block.kind === "plan"}
@@ -1207,7 +1224,7 @@
           {@const failedHooks = hookFailures(group.items)}
           {@const sectionKey = group.index + 1}
           {@const isOpen = expandActivity || openSections.has(sectionKey) || activityMatchesSearch(group.items)}
-          <details class="activity" open={isOpen} ontoggle={(event) => trackSection(sectionKey, event, isOpen)}>
+          <details class="activity" data-block={group.index} open={isOpen} ontoggle={(event) => trackSection(sectionKey, event, isOpen)}>
             <summary>
               <svg class="activity-chevron" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><path d="m9 18 6-6-6-6" /></svg>
               <span>{activitySummary(group.items)}</span>
@@ -1229,30 +1246,6 @@
           <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M4.9 4.9l14.2 14.2"/></svg>
           interrupted by user
         </div>
-      {/if}
-    </div>
-    <div class="assistant-actions">
-      <span class="sr-only" role="status">{copied ? "Copied" : ""}</span>
-      {#if bookmarkSession}
-        <button class="copy-btn bookmark-btn" class:bookmarked onclick={toggleBookmarkForMessage} title={bookmarked ? "Remove bookmark" : "Save for later"} aria-label="Bookmark message" aria-pressed={bookmarked}>
-          {#if bookmarked}
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="2"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/></svg>
-          {:else}
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/></svg>
-          {/if}
-        </button>
-      {/if}
-      <button class="copy-btn" class:copied onclick={copyText} title="Copy message" aria-label="Copy message">
-        {#if copied}
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M20 6L9 17l-5-5"/></svg>
-        {:else}
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1"/></svg>
-        {/if}
-      </button>
-      {#if onExportFrom}
-        <button class="copy-btn" onclick={() => onExportFrom?.()} title="Export from here to the end (Markdown)" aria-label="Export from this message onward">
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3v12"/><path d="m8 11 4 4 4-4"/><path d="M4 21h16"/></svg>
-        </button>
       {/if}
     </div>
   </article>
@@ -1433,7 +1426,7 @@
     color: var(--code-text);
     border-radius: 8px;
     padding: 10px 14px;
-    font-family: "SF Mono", "Fira Code", monospace;
+    font-family: var(--font-code);
     font-size: 12px;
     line-height: 1.5;
   }
@@ -1481,7 +1474,7 @@
     font-size: 12px;
     font-weight: 600;
     color: var(--teal-text);
-    font-family: "SF Mono", "Fira Code", monospace;
+    font-family: var(--font-code);
   }
 
   .plan-progress { color: var(--text-muted); }
@@ -1687,7 +1680,7 @@
     display: flex;
     flex-direction: column;
     align-items: flex-end;
-    margin: 28px 0 12px;
+    margin: 20px 0 10px;
   }
 
   .user-meta {
@@ -1702,7 +1695,7 @@
   .role-tag {
     font-size: 12.5px;
     font-weight: 600;
-    color: var(--text-primary);
+    color: var(--accent-text);
   }
 
   /* Six whole lines. The border stands in for bottom padding, because overflow shows
@@ -1742,17 +1735,16 @@
     max-width: 82%;
     padding: 10px 14px;
     background: var(--bubble-user);
-    border: 1px solid var(--border-strong);
+    border: 1px solid transparent;
     border-radius: 14px 14px 4px 14px;
     color: var(--text-primary);
-    font-size: 14px;
-    line-height: 1.5;
+    font-size: 14.5px;
+    line-height: 1.55;
     overflow-wrap: anywhere;
   }
 
   /* Mid-turn interjection: a message the user fired while Claude was still
-     responding (they pressed Esc and typed). Amber accent distinguishes it
-     from the indigo of an ordinary turn. */
+     responding (they pressed Esc and typed). An outline tells it from an ordinary turn. */
   .user-row.mid-turn .user-bubble {
     border-color: var(--accent-border);
     background: var(--interject-bg);
@@ -1905,7 +1897,7 @@
   .artifact-url {
     font-size: 12px;
     color: var(--text-muted);
-    font-family: "SF Mono", "Fira Code", monospace;
+    font-family: var(--font-code);
     word-break: break-all;
   }
 
@@ -2067,41 +2059,27 @@
 
   .image-missing svg { color: var(--text-faint); }
 
-  .user-actions {
+  .message-actions {
     display: flex;
-    justify-content: flex-start;
-    margin-top: 2px;
+    gap: 2px;
     opacity: 0;
     transition: opacity 0.15s;
   }
 
-  .user-row:hover .user-actions,
-  .user-actions:focus-within { opacity: 1; }
-  .user-actions:has(.copied) { opacity: 1; }
-  /* Keep the bar visible when saved, so the filled star is always shown. */
-  .user-actions:has(.bookmarked) { opacity: 1; }
-
-  .assistant-actions {
-    display: flex;
-    justify-content: flex-start;
-    margin-top: 6px;
-    padding-left: 2px;
-    opacity: 0;
-    transition: opacity 0.15s;
-  }
-
-  .assistant-row:hover .assistant-actions,
-  .assistant-actions:focus-within { opacity: 1; }
-  .assistant-actions:has(.copied) { opacity: 1; }
-  .assistant-actions:has(.bookmarked) { opacity: 1; }
+  .user-row:hover .message-actions,
+  .assistant-row:hover .message-actions,
+  .message-actions:focus-within,
+  .message-actions:has(.copied),
+  /* Stays when saved, so the filled mark is always shown. */
+  .message-actions:has(.bookmarked) { opacity: 1; }
 
   .copy-btn {
     background: transparent;
     border: none;
     color: var(--text-faint);
-    width: 28px;
-    height: 28px;
-    border-radius: 6px;
+    width: 24px;
+    height: 24px;
+    border-radius: 7px;
     cursor: pointer;
     display: flex;
     align-items: center;
@@ -2127,12 +2105,12 @@
     margin-bottom: 4px;
   }
 
-  .claude-label { font-size: 12.5px; font-weight: 600; color: var(--text-secondary); }
+  .claude-label { font-size: 12.5px; font-weight: 600; color: var(--text-primary); }
   .assistant-header .timestamp { font-size: 12px; color: var(--text-faint); }
 
   .assistant-content {
     color: var(--text-primary);
-    font-size: 14px;
+    font-size: 14.5px;
     line-height: 1.6;
   }
 
@@ -2302,7 +2280,7 @@
 
   .tool-result-content {
     margin: 0;
-    font-family: "SF Mono", "Fira Code", monospace;
+    font-family: var(--font-code);
     font-size: 12px;
     color: var(--text-secondary);
     line-height: 1.5;
@@ -2378,7 +2356,7 @@
     font-weight: 600;
     color: var(--text-secondary);
     white-space: nowrap;
-    font-family: "SF Mono", "Fira Code", monospace;
+    font-family: var(--font-code);
     font-size: 12px;
     background: var(--bg-hover);
     padding: 1px 6px;
@@ -2390,7 +2368,7 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    font-family: "SF Mono", "Fira Code", monospace;
+    font-family: var(--font-code);
     font-size: 12px;
   }
 
@@ -2463,7 +2441,7 @@
   .markdown-body :global(.code-lang) {
     font-size: 12px;
     color: var(--code-muted);
-    font-family: "SF Mono", "Fira Code", monospace;
+    font-family: var(--font-code);
     text-transform: lowercase;
   }
 
@@ -2504,7 +2482,7 @@
   }
 
   .markdown-body :global(code) {
-    font-family: "SF Mono", "Fira Code", "Cascadia Code", monospace;
+    font-family: var(--font-code);
     font-size: 13px;
   }
 
@@ -2584,7 +2562,7 @@
   }
 
   .markdown-body :global(.md-image-file) {
-    font-family: "SF Mono", "Fira Code", monospace;
+    font-family: var(--font-code);
     color: var(--text-muted);
   }
 

@@ -10,7 +10,10 @@
 
   const OPENCODE = "M16 6H8v12h8V6zm4 16H4V2h16v20z";
 
-  const MARKS: Record<string, string> = { claude: CLAUDE, codex: CODEX, opencode: OPENCODE };
+  // A plain speech bubble, not OpenAI's logo: Codex already carries that company's mark.
+  const CHATGPT = "M4 3h16a3 3 0 0 1 3 3v9a3 3 0 0 1-3 3h-8l-6 4.500V18H4a3 3 0 0 1-3-3V6a3 3 0 0 1 3-3z";
+
+  const MARKS: Record<string, string> = { claude: CLAUDE, codex: CODEX, opencode: OPENCODE, chatgpt: CHATGPT };
   let mark = $derived(MARKS[tool] ?? null);
 </script>
 
@@ -28,6 +31,7 @@
   .tool-icon-claude { color: var(--tool-claude); }
   .tool-icon-codex { color: var(--tool-codex); }
   .tool-icon-opencode { color: var(--tool-opencode); }
+  .tool-icon-chatgpt { color: var(--tool-chatgpt); }
 
   .tool-letter {
     display: inline-flex;

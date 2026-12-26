@@ -36,6 +36,7 @@ pub fn run() {
             commands::reset_archive_location,
             commands::open_archive_location,
             commands::open_external_url,
+            commands::resume_session,
             commands::read_tool_output_file,
             commands::get_session_file_changes,
             commands::global_search,

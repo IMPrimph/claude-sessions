@@ -7,13 +7,13 @@
   const meta = typeof navigator !== "undefined" && navigator.platform.startsWith("Mac") ? "⌘" : "Ctrl";
 
   const shortcuts: { keys: string[]; description: string }[] = [
-    { keys: [meta, "K"], description: "Search everything" },
-    { keys: [meta, "F"], description: "Search this session" },
+    { keys: [meta, "K"], description: "Find anything, in any session" },
+    { keys: [meta, "F"], description: "Find in this session" },
     { keys: ["Enter"], description: "Next match in this session" },
     { keys: ["Shift", "Enter"], description: "Previous match" },
     { keys: ["↑ ↓"], description: "Move through the list while it has focus" },
-    { keys: [meta, "1"], description: "Toggle projects" },
-    { keys: [meta, "2"], description: "Toggle sessions" },
+    { keys: [meta, "1"], description: "Show or hide projects" },
+    { keys: [meta, "2"], description: "Show or hide the session list" },
     { keys: [meta, "3"], description: "Go to the conversation, to scroll it with the keyboard" },
     { keys: [meta, "+"], description: "Make everything larger (" + meta + "− for smaller)" },
     { keys: [meta, ","], description: "Open settings" },
@@ -27,7 +27,7 @@
   <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
   <div class="dialog-body" tabindex="0">
     <header>
-      <h2 id="shortcuts-title">Keyboard shortcuts</h2>
+      <h2 id="shortcuts-title" class="big">Keyboard shortcuts</h2>
       <button class="close-btn" onclick={closeDialog} title="Close (Esc)" aria-label="Close">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
       </button>
@@ -117,7 +117,7 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    font-family: "SF Mono", "Fira Code", monospace;
+    font-family: var(--font-code);
     font-size: 12px;
     font-weight: 600;
     color: var(--text-secondary);

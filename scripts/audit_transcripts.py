@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare what Evertusk shows and exports against the raw Claude Code transcripts in
+"""Compare what Catlog shows and exports against the raw Claude Code transcripts in
 ~/.claude/projects and Codex rollouts in ~/.codex. Run it when Claude Code's format may have changed: anything lost or
 leaking shows up here long before a user notices it.
 

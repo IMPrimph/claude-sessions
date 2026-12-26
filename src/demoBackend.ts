@@ -5,6 +5,7 @@
 
 import demoData from "./demoData.json";
 import { version } from "../package.json";
+import { toolOf } from "./lib/format";
 import type { ConversationMessage, GlobalSearchResult, SessionInfo } from "./lib/types";
 
 type Arguments = Record<string, unknown>;
@@ -20,7 +21,11 @@ const allSessions = data.sessions as unknown as SessionInfo[];
 const details = data.details as Record<string, (typeof data.details)[keyof typeof data.details]>;
 const detail = (path: unknown) => details[String(path)];
 const live = allSessions.filter((session) => session.session_id !== data.saved_only);
-const saved = new Set([data.saved_only]);
+const saved = new Set([data.saved_only, ...data.saved]);
+// One session is always running, so the cat has something to watch.
+for (const session of allSessions) {
+  if (session.session_id === data.running) Object.defineProperty(session, "last_written", { get: () => new Date().toISOString(), enumerable: true });
+}
 
 // Whole words around the match, with an ellipsis where it was cut.
 function wordSnippet(text: string, at: number): string {
@@ -35,15 +40,16 @@ function search(query: string, tool: string | null): GlobalSearchResult[] {
   const needle = query.toLowerCase();
   const results: GlobalSearchResult[] = [];
   for (const session of allSessions) {
-    if (tool && session.tool !== tool) continue;
+    if (tool && toolOf(session) !== tool) continue;
     const name = session.custom_title ?? session.ai_title ?? session.first_prompt ?? "";
-    const base = { session_id: session.session_id, tool: session.tool, project_name: session.project_name, project_path: session.project_path, session_name: name, jsonl_path: session.jsonl_path };
+    const base = { session_id: session.session_id, tool: toolOf(session), project_name: session.project_name, project_path: session.project_path, session_name: name, jsonl_path: session.jsonl_path };
     for (const message of detail(session.jsonl_path).messages as ConversationMessage[]) {
       // Prose only, as the app searches: an assistant turn's text blocks, not its tool lines.
       const prose = message.blocks?.length ? message.blocks.filter((block) => block.kind === "text").map((block) => ("text" in block ? block.text : "")).join("\n\n") : message.text;
       const at = prose.toLowerCase().indexOf(needle);
       if (at < 0) continue;
       results.push({ ...base, matched_text: wordSnippet(prose, at), match_source: "message", timestamp: message.timestamp });
+      break;
     }
   }
   return results;
@@ -76,7 +82,7 @@ function answer(command: string, args: Arguments): unknown {
     case "unarchive_session": saved.delete(String(args.sessionId)); return null;
     case "get_archived_session_path":
       return saved.has(String(args.sessionId)) ? allSessions.find((session) => session.session_id === args.sessionId)?.jsonl_path ?? null : null;
-    case "get_archive_info": return { path: "/Users/alex/Library/Application Support/Evertusk/archive", session_count: saved.size, chatgpt_count: 0, total_bytes: saved.size * 48000, is_custom: false };
+    case "get_archive_info": return { path: "/Users/alex/Library/Application Support/com.claude-sessions.app/archive", session_count: saved.size, chatgpt_count: 0, total_bytes: saved.size * 48000, is_custom: false };
     case "open_external_url":
       // The made-up artifact in the sessions isn't a real page.
       if (String(args.url).includes("/artifact/")) throw NOT_IN_DEMO;
@@ -106,11 +112,3 @@ try {
 const style = document.createElement("style");
 style.textContent = `.titlebar{position:relative}.titlebar::before{content:"";position:absolute;left:18px;top:17px;width:12px;height:12px;border-radius:50%;background:#ff5f57;box-shadow:20px 0 #febc2e,40px 0 #28c840}`;
 document.head.append(style);
-
-// Opens on a session with something to show, once the list is up.
-const opener = setInterval(() => {
-  const row = [...document.querySelectorAll<HTMLElement>(".board .row")].find((candidate) => candidate.textContent?.includes("Fix double charge"));
-  if (!row) return;
-  clearInterval(opener);
-  row.click();
-}, 50);

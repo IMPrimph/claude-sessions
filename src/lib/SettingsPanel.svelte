@@ -1,16 +1,20 @@
 <script lang="ts">
   import { invoke } from "@tauri-apps/api/core";
   import { getVersion } from "@tauri-apps/api/app";
+  import type { TerminalApp } from "./preferences.svelte";
   import { open } from "@tauri-apps/plugin-dialog";
   import {
     preferences,
+    setAutoSave,
     setDateFormat,
+    setTerminalApp,
     setTheme,
     THEMES,
     type DateFormat,
   } from "./preferences.svelte";
   import { closeDialog, modal } from "./dialog";
-  import type { ChatgptStatus } from "./types";
+  import { COFFEE_URL, formatBytes } from "./format";
+  import type { ArchiveInfo, ChatgptStatus } from "./types";
 
   let {
     onClose,
@@ -31,10 +35,6 @@
 
   // ── Threads stored in ChatGPT ───────────────────────────────
   // The app keeps this setting, not the window: fetching runs while the window is hidden.
-  const fetchChoices = [
-    { value: true, label: "On" },
-    { value: false, label: "Off" },
-  ];
   let fetchingChatgpt = $state<boolean | null>(null);
   let fetchProgress = $state("");
   let fetchError = $state("");
@@ -61,25 +61,25 @@
     { value: "absolute", label: "Absolute", description: "A date, such as “Oct 7”" },
   ];
 
-  // ── Storage (archived sessions) ───────────────────────────────
-  interface ArchiveInfo {
-    path: string;
-    session_count: number;
-    chatgpt_count: number;
-    total_bytes: number;
-    is_custom: boolean;
-  }
+  // Only offered when there's a choice to make.
+  const ITERM_APP = "/Applications/iTerm.app";
+  const terminals: TerminalApp[] = ["Terminal", "iTerm"];
+  let hasIterm = $state(false);
+  invoke<string[]>("existing_folders", { paths: [ITERM_APP] })
+    .then((found) => (hasIterm = found?.includes(ITERM_APP) ?? false))
+    .catch(() => {});
 
+  // Each theme's own colours, for its little window.
+  const LOOKS = {
+    dark: { rail: "#000000", ground: "#17110e", text: "#fbf3e4" },
+    light: { rail: "#f2f0ec", ground: "#fcfbf9", text: "#1c150d" },
+    bright: { rail: "#f7f5f1", ground: "#ffffff", text: "#000000" },
+  };
+
+  // ── Storage (archived sessions) ───────────────────────────────
   let archive = $state<ArchiveInfo | null>(null);
   let archiveBusy = $state(false);
   let archiveError = $state("");
-
-  function formatBytes(bytes: number): string {
-    if (bytes < 1024) return `${bytes} B`;
-    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-    if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-    return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
-  }
 
   async function loadArchiveInfo() {
     try {
@@ -136,205 +136,204 @@
   <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
   <div class="dialog-body" tabindex="0">
     <header>
-      <h2 id="settings-title">Settings</h2>
+      <h2 id="settings-title" class="big">Settings</h2>
       <button class="close-btn" onclick={closeDialog} title="Close (Esc)" aria-label="Close">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
       </button>
     </header>
 
-    <section>
-      <h3 class="section-label">Display</h3>
+    <div class="looks" role="radiogroup" aria-label="Theme">
+      {#each THEMES as option (option.value)}
+        {@const look = LOOKS[option.value]}
+        <label class="look" class:chosen={preferences.theme === option.value} title={option.description}>
+          <input class="sr-only" type="radio" name="theme" value={option.value} checked={preferences.theme === option.value} onchange={() => setTheme(option.value)} />
+          <span class="window" aria-hidden="true">
+            <i style:background={look.rail}></i>
+            <span style:background={look.ground}><i style:background={look.text}></i><i style:background={look.text}></i><i style:background={look.text}></i></span>
+          </span>
+          {option.label}
+        </label>
+      {/each}
+    </div>
+
+    <div class="setting-row">
+      <div class="setting-info">
+        <div class="setting-name" id="date-format-label">Dates in the list</div>
+        <div class="setting-help">“2 hours ago”, or the date itself</div>
+      </div>
+      <div class="segmented" role="radiogroup" aria-labelledby="date-format-label">
+        {#each dateFormats as option (option.value)}
+          <label class="segment" class:segment-active={preferences.dateFormat === option.value} title={option.description}>
+            <input class="sr-only" type="radio" name="date-format" value={option.value} checked={preferences.dateFormat === option.value} onchange={() => setDateFormat(option.value)} />
+            {option.label}
+          </label>
+        {/each}
+      </div>
+    </div>
+
+    {#if hasIterm}
       <div class="setting-row">
         <div class="setting-info">
-          <div class="setting-name" id="theme-label">Theme</div>
-          <div class="setting-help">Dark charcoal, soft light, or bright white</div>
+          <div class="setting-name" id="terminal-label">Open Resume in</div>
+          <div class="setting-help">Where a session carries on</div>
         </div>
-        <div class="segmented" role="radiogroup" aria-labelledby="theme-label">
-          {#each THEMES as option}
-            <label class="segment" class:segment-active={preferences.theme === option.value} title={option.description}>
-              <input class="sr-only" type="radio" name="theme" value={option.value} checked={preferences.theme === option.value} onchange={() => setTheme(option.value)} />
-              {option.label}
+        <div class="segmented" role="radiogroup" aria-labelledby="terminal-label">
+          {#each terminals as terminal (terminal)}
+            <label class="segment" class:segment-active={preferences.terminalApp === terminal}>
+              <input class="sr-only" type="radio" name="terminal" value={terminal} checked={preferences.terminalApp === terminal} onchange={() => setTerminalApp(terminal)} />
+              {terminal}
             </label>
           {/each}
         </div>
       </div>
-      <div class="setting-row setting-row-spaced">
-        <div class="setting-info">
-          <div class="setting-name" id="date-format-label">Date format</div>
-          <div class="setting-help">How times appear in the session list</div>
-        </div>
-        <div class="segmented" role="radiogroup" aria-labelledby="date-format-label">
-          {#each dateFormats as option}
-            <label class="segment" class:segment-active={preferences.dateFormat === option.value} title={option.description}>
-              <input class="sr-only" type="radio" name="date-format" value={option.value} checked={preferences.dateFormat === option.value} onchange={() => setDateFormat(option.value)} />
-              {option.label}
-            </label>
-          {/each}
-        </div>
+    {/if}
+
+    <div class="setting-row">
+      <div class="setting-info">
+        <div class="setting-name" id="settings-auto-save">Save every new session</div>
+        <div class="setting-help">Copies each one once it goes quiet, so you never have to remember</div>
       </div>
-    </section>
+      <button class="switch" role="switch" aria-checked={preferences.autoSaveSince !== null} aria-labelledby="settings-auto-save" onclick={() => setAutoSave(preferences.autoSaveSince === null)}><i></i></button>
+    </div>
+
+    <div class="setting-row">
+      <div class="setting-info">
+        <div class="setting-name" id="chatgpt-fetch-label">Copy my ChatGPT threads</div>
+        <div class="setting-help">
+          ChatGPT keeps its threads online, not on this Mac. Catlog fetches a copy of each from
+          chatgpt.com with the sign-in the ChatGPT app already has, and never renews that sign-in.
+          Copies already here stay if you switch this off.
+        </div>
+        {#if fetchProgress}<div class="setting-help fetch-progress">{fetchProgress}</div>{/if}
+        {#if fetchError}<div class="storage-error" role="alert">{fetchError}</div>{/if}
+      </div>
+      <button class="switch chatgpt-switch" role="switch" aria-checked={fetchingChatgpt === true} disabled={fetchingChatgpt === null} aria-labelledby="chatgpt-fetch-label" onclick={() => setFetching(!fetchingChatgpt)}><i></i></button>
+    </div>
 
     <section>
-      <h3 class="section-label">Storage</h3>
-      <div class="setting-info">
-        <div class="setting-name">Saved sessions</div>
-        <div class="setting-help">
-          When you save a Claude Code session or bookmark a message in one, Evertusk copies
-          that whole session here so it survives Claude Code's cleanup: the transcript, its
-          agents' transcripts, full tool output and pasted images. Everything stays on this
-          Mac. Nothing is uploaded.
-        </div>
+      <div class="setting-name">Saved sessions</div>
+      <div class="setting-help">
+        Saving a session, or bookmarking a message in one, keeps a full copy here: the transcript,
+        its agents' transcripts, full tool output and pasted images. Nothing is uploaded.
       </div>
-
-      <div class="storage-card">
-        <div class="storage-stat-row">
-          <div class="storage-stat">
-            <span class="storage-stat-value">{archive?.session_count ?? 0}</span>
-            <span class="storage-stat-label">sessions</span>
-          </div>
-          {#if archive?.chatgpt_count}
-            <div class="storage-stat">
-              <span class="storage-stat-value">{archive.chatgpt_count}</span>
-              <span class="storage-stat-label">ChatGPT threads</span>
-            </div>
-          {/if}
-          <div class="storage-stat">
-            <span class="storage-stat-value">{archive ? formatBytes(archive.total_bytes) : "—"}</span>
-            <span class="storage-stat-label">on disk</span>
-          </div>
-          {#if archive?.is_custom}
-            <span class="storage-tag">custom location</span>
-          {/if}
+      <div class="storage-stat-row">
+        <div class="storage-stat">
+          <span class="storage-stat-value big">{archive?.session_count ?? 0}</span>
+          <span class="storage-stat-label">session{archive?.session_count === 1 ? "" : "s"}</span>
         </div>
-        <div class="storage-path">{archive?.path ?? "…"}</div>
-        {#if archiveError}
-          <div class="storage-error" role="alert">{archiveError}</div>
+        {#if archive?.chatgpt_count}
+          <div class="storage-stat">
+            <span class="storage-stat-value big">{archive.chatgpt_count}</span>
+            <span class="storage-stat-label">ChatGPT thread{archive.chatgpt_count === 1 ? "" : "s"}</span>
+          </div>
         {/if}
-        <div class="storage-actions">
-          <button class="storage-btn" onclick={changeArchiveLocation} disabled={archiveBusy}>
-            {archiveBusy ? "Moving…" : "Change location…"}
-          </button>
-          <button class="storage-btn" onclick={openArchiveFolder}>Open folder</button>
-          {#if archive?.is_custom}
-            <button class="storage-btn ghost" onclick={resetArchiveLocation} disabled={archiveBusy}>
-              Reset to default
-            </button>
-          {/if}
+        <div class="storage-stat">
+          <span class="storage-stat-value big">{archive ? formatBytes(archive.total_bytes) : "—"}</span>
+          <span class="storage-stat-label">on disk</span>
         </div>
       </div>
-
-      <div class="setting-row setting-row-spaced">
-        <div class="setting-info">
-          <div class="setting-name" id="chatgpt-fetch-label">Threads stored in ChatGPT</div>
-          <div class="setting-help">
-            ChatGPT chats and Work with ChatGPT threads aren't kept on this Mac. Evertusk saves a
-            copy of each here, fetched from chatgpt.com with the sign-in the ChatGPT app already
-            has. It never renews that sign-in. Turning this off keeps the copies already saved.
-          </div>
-          {#if fetchProgress}<div class="setting-help fetch-progress">{fetchProgress}</div>{/if}
-        </div>
-        <div class="segmented" role="radiogroup" aria-labelledby="chatgpt-fetch-label">
-          {#each fetchChoices as option}
-            <label class="segment" class:segment-active={fetchingChatgpt === option.value}>
-              <input class="sr-only" type="radio" name="chatgpt-fetch" checked={fetchingChatgpt === option.value} onchange={() => setFetching(option.value)} />
-              {option.label}
-            </label>
-          {/each}
-        </div>
-      </div>
-      {#if fetchError}
-        <div class="storage-error" role="alert">{fetchError}</div>
+      <div class="storage-path">{archive?.path ?? "…"}</div>
+      {#if archiveError}
+        <div class="storage-error" role="alert">{archiveError}</div>
       {/if}
+      <div class="storage-actions">
+        <button class="btn" onclick={changeArchiveLocation} disabled={archiveBusy}>{archiveBusy ? "Moving…" : "Change folder…"}</button>
+        <button class="btn" onclick={openArchiveFolder}>Open folder</button>
+        {#if archive?.is_custom}
+          <button class="btn" onclick={resetArchiveLocation} disabled={archiveBusy}>Use the default folder</button>
+        {/if}
+      </div>
     </section>
 
     <footer>
-      <span class="footer-hint">Evertusk {appVersion} · Not affiliated with Anthropic, OpenAI or OpenCode.</span>
-      <button class="storage-btn" onclick={() => onCheckUpdates?.()}>Check for updates</button>
+      <p>Catlog is free, with nothing locked. <a href={COFFEE_URL}>Buy me a coffee</a></p>
+      <button class="btn" onclick={() => onCheckUpdates?.()}>Check for updates</button>
     </footer>
     <p class="update-note" role="status">{updateNote}</p>
+    <p class="fine">Version {appVersion}. Not affiliated with Anthropic, OpenAI or OpenCode.</p>
   </div>
 </dialog>
 
 <style>
-  .dialog-body { padding: 18px 26px; }
+  .dialog-body {
+    display: flex;
+    flex-direction: column;
+    gap: 20px;
+    padding: 24px 26px 22px;
+  }
+
+  .dialog-body > * { flex-shrink: 0; }
 
   header {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    margin-bottom: 18px;
   }
 
-  h2 {
-    font-size: 14px;
-    font-weight: 600;
-    color: var(--text-primary);
-    margin: 0;
-  }
+  h2 { font-size: 27px; }
 
   .close-btn {
-    background: transparent;
+    display: grid;
+    place-items: center;
+    width: 32px;
+    height: 32px;
+    background: none;
     border: none;
+    border-radius: 9px;
     color: var(--text-muted);
-    width: 28px;
-    height: 28px;
-    border-radius: 6px;
     cursor: pointer;
+  }
+
+  .close-btn:hover { background: var(--bg-hover); color: var(--text-primary); }
+
+  .looks { display: flex; gap: 10px; }
+
+  .look {
+    position: relative;
     display: flex;
-    align-items: center;
-    justify-content: center;
+    flex: 1;
+    flex-direction: column;
+    gap: 7px;
+    font-weight: 500;
+    cursor: pointer;
   }
 
-  .close-btn:hover {
-    background: var(--border);
-    color: var(--text-primary);
+  .look.chosen { font-weight: 600; }
+
+  .window {
+    display: flex;
+    height: 66px;
+    overflow: hidden;
+    border: 2px solid var(--border);
+    border-radius: 9px;
   }
 
-  section {
-    padding: 14px 0;
-    border-top: 1px solid var(--bg-elevated);
+  .look.chosen .window { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+  .look:has(input:focus-visible) .window { outline: 2px solid var(--focus); outline-offset: 3px; }
+  .window > i { width: 24%; }
+  .window > span { flex: 1; padding: 10px; }
+
+  .window > span i {
+    display: block;
+    width: 60%;
+    height: 7px;
+    margin-bottom: 6px;
+    border-radius: 3px;
   }
 
-  section:first-of-type {
-    border-top: none;
-    padding-top: 0;
-  }
-
-  .section-label {
-    font-size: 12px;
-    font-weight: 600;
-    color: var(--text-muted);
-    margin-bottom: 12px;
-  }
+  .window > span i:nth-child(2) { width: 86%; opacity: 0.55; }
+  .window > span i:nth-child(3) { width: 46%; opacity: 0.55; }
 
   .setting-row {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 16px;
+    gap: 24px;
   }
 
-  .setting-row-spaced {
-    margin-top: 16px;
-  }
-
-  .setting-info {
-    flex: 1;
-    min-width: 0;
-  }
-
-  .setting-name {
-    font-size: 13px;
-    font-weight: 500;
-    color: var(--text-primary);
-    margin-bottom: 2px;
-  }
-
-  .setting-help {
-    font-size: 12px;
-    color: var(--text-muted);
-    line-height: 1.4;
-  }
+  .setting-info { flex: 1; min-width: 0; }
+  .setting-name { font-size: 14px; font-weight: 600; }
+  .setting-help { max-width: 400px; font-size: 13px; line-height: 1.45; color: var(--text-muted); }
 
   .fetch-progress {
     margin-top: 4px;
@@ -344,42 +343,59 @@
 
   .segmented {
     display: inline-flex;
-    background: var(--bg-app);
-    border: 1px solid var(--border);
-    border-radius: 6px;
-    padding: 2px;
-    gap: 1px;
     flex-shrink: 0;
+    gap: 2px;
+    padding: 3px;
+    background: var(--bg-elevated);
+    border-radius: 10px;
   }
 
   .segment {
     position: relative;
     display: flex;
     align-items: center;
-    min-height: 24px;
-    background: transparent;
-    border: none;
-    color: var(--text-muted);
-    font-size: 12px;
+    min-height: 27px;
+    padding: 0 12px;
+    border-radius: 7px;
+    font-size: 13px;
     font-weight: 500;
-    padding: 5px 12px;
-    border-radius: 5px;
+    color: var(--text-secondary);
     cursor: pointer;
-    transition: all 0.12s;
   }
 
-  .segment:hover {
-    color: var(--text-primary);
+  .segment:hover { color: var(--text-primary); }
+  .segment-active, .segment-active:hover { background: var(--strong); color: var(--onstrong); }
+  .segment:has(input:focus-visible) { outline: 2px solid var(--focus); outline-offset: 1px; }
+
+  section { padding-top: 18px; border-top: 1px solid var(--border); }
+  section .setting-help { max-width: none; }
+
+  .storage-stat-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 6px 22px;
+    margin: 14px 0 10px;
   }
 
-  .segment-active {
-    background: var(--accent-soft);
-    color: var(--accent-text);
+  .storage-stat { display: flex; align-items: baseline; gap: 6px; }
+  .storage-stat-value { font-size: 23px; font-variant-numeric: tabular-nums; }
+  .storage-stat-label { font-size: 13px; color: var(--text-muted); }
+
+  .storage-path {
+    font-family: var(--font-code);
+    font-size: 12.5px;
+    overflow-wrap: anywhere;
+    color: var(--text-secondary);
   }
 
-  .segment:has(input:focus-visible) {
-    outline: 2px solid var(--accent);
-    outline-offset: 1px;
+  .storage-error { margin-top: 8px; font-size: 13px; color: var(--danger); }
+
+  .storage-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-top: 12px;
   }
 
   footer {
@@ -387,118 +403,14 @@
     align-items: center;
     justify-content: space-between;
     gap: 12px;
-    margin-top: 18px;
-    padding-top: 14px;
-    border-top: 1px solid var(--bg-elevated);
-  }
-
-  .footer-hint {
-    font-size: 12px;
-    color: var(--text-muted);
-  }
-
-  .update-note {
-    margin-top: 8px;
-    font-size: 12px;
-    overflow-wrap: anywhere;
+    padding-top: 16px;
+    border-top: 1px solid var(--border);
     color: var(--text-secondary);
   }
 
+  footer a { color: var(--accent-text); }
+
+  .update-note { overflow-wrap: anywhere; font-size: 13px; color: var(--text-secondary); }
   .update-note:empty { display: none; }
-
-  /* ── Storage card ── */
-  .storage-card {
-    margin-top: 12px;
-    padding: 12px 14px;
-    background: var(--bg-app);
-    border: 1px solid var(--border);
-    border-radius: 8px;
-  }
-
-  .storage-stat-row {
-    display: flex;
-    align-items: baseline;
-    gap: 20px;
-    margin-bottom: 10px;
-  }
-
-  .storage-stat {
-    display: flex;
-    align-items: baseline;
-    gap: 5px;
-  }
-
-  .storage-stat-value {
-    font-size: 16px;
-    font-weight: 600;
-    color: var(--text-primary);
-    font-variant-numeric: tabular-nums;
-  }
-
-  .storage-stat-label {
-    font-size: 12px;
-    color: var(--text-muted);
-  }
-
-  .storage-tag {
-    margin-left: auto;
-    font-size: 12px;
-    font-weight: 600;
-    color: var(--accent-text);
-    background: var(--accent-soft);
-    border: 1px solid var(--accent);
-    border-radius: 999px;
-    padding: 2px 8px;
-  }
-
-  .storage-path {
-    font-family: "SF Mono", "Fira Code", monospace;
-    font-size: 12px;
-    color: var(--text-muted);
-    background: var(--bg-panel);
-    border: 1px solid var(--border);
-    border-radius: 5px;
-    padding: 6px 9px;
-    overflow-wrap: anywhere;
-  }
-
-  .storage-error {
-    margin-top: 8px;
-    font-size: 12px;
-    color: var(--danger);
-  }
-
-  .storage-actions {
-    display: flex;
-    gap: 8px;
-    margin-top: 12px;
-    flex-wrap: wrap;
-  }
-
-  .storage-btn {
-    font-size: 12px;
-    font-weight: 500;
-    color: var(--text-secondary);
-    background: var(--bg-elevated);
-    border: 1px solid var(--border-strong);
-    border-radius: 6px;
-    padding: 6px 12px;
-    cursor: pointer;
-    transition: all 0.12s;
-  }
-
-  .storage-btn:hover:not(:disabled) {
-    color: var(--text-primary);
-    border-color: var(--accent);
-  }
-
-  .storage-btn:disabled {
-    opacity: 0.6;
-    cursor: not-allowed;
-  }
-
-  .storage-btn.ghost {
-    background: transparent;
-    color: var(--text-muted);
-  }
+  .fine { font-size: 12.5px; color: var(--text-muted); }
 </style>

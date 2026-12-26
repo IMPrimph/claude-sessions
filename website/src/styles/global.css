@@ -1,101 +1,143 @@
-@import "tailwindcss";
-@import "@fontsource-variable/dm-sans";
+@import "@fontsource-variable/bricolage-grotesque/opsz.css";
+@import "@fontsource-variable/instrument-sans/wght.css";
+@import "@fontsource-variable/jetbrains-mono/wght.css";
 
-@theme {
-  --font-display: "DM Sans Variable", -apple-system, sans-serif;
-  --font-mono: ui-monospace, "SF Mono", Menlo, monospace;
+/* A library at night, the same as the app: a black room, with the colour in the books, the lamp
+   and the cat. Amber is the lamp, so it marks what to press. */
+:root {
+  color-scheme: dark;
+  --ink: #fbf3e4;
+  --soft: #d3c8b6;
+  --quiet: #a39785;
+  --lamp: #f0b647;
+  --on-lamp: #1c1202;
+  --panel: #17110e;
+  --raised: #2a1f19;
+  --line: #513f34;
+  --on-cloth: #fff3de;
+  --display: "Bricolage Grotesque Variable", "Instrument Sans Variable", system-ui, sans-serif;
+  --text: "Instrument Sans Variable", system-ui, sans-serif;
+  --code: "JetBrains Mono Variable", ui-monospace, Menlo, monospace;
 }
 
-html {
-  scroll-behavior: smooth;
-}
+*, *::before, *::after { box-sizing: border-box; }
+body, h1, h2, h3, p, ul, figure, pre { margin: 0; }
+html { scroll-behavior: smooth; }
 
 body {
-  font-family: "DM Sans Variable", -apple-system, sans-serif;
+  overflow-x: hidden;
+  background: #000;
+  color: var(--ink);
+  font: 18px/1.5 var(--text);
+  -webkit-font-smoothing: antialiased;
 }
 
-/* Animations */
-@keyframes fade-in {
-  from { opacity: 0; }
-  to { opacity: 1; }
-}
+/* The shelf runs past both edges of the page. */
+main { overflow-x: clip; }
+img, svg { display: block; }
+a { color: var(--lamp); text-underline-offset: 3px; }
+a:hover { color: #ffd983; }
+:focus-visible { outline: 3px solid var(--lamp); outline-offset: 3px; border-radius: 6px; }
+::selection { background: var(--lamp); color: var(--on-lamp); }
 
-@keyframes fade-in-up {
-  from { opacity: 0; transform: translateY(24px); }
-  to { opacity: 1; transform: translateY(0); }
+h1, h2, h3, .display {
+  font-family: var(--display);
+  font-weight: 800;
+  /* The wide cut at every size: left alone, the font narrows itself as it grows. */
+  font-variation-settings: "opsz" 14;
+  text-wrap: balance;
 }
+h1, h2 { letter-spacing: -0.04em; line-height: 0.98; }
+h3 { letter-spacing: -0.025em; line-height: 1.08; }
 
-.animate-fade-in {
-  animation: fade-in 0.8s ease-out both;
-}
+code { font-family: var(--code); font-size: 0.88em; }
 
-.animate-fade-in-up {
-  animation: fade-in-up 0.8s ease-out both;
-}
+.column { max-width: 1160px; margin-inline: auto; padding-inline: 24px; }
 
-.animate-fade-in-up-delay {
-  animation: fade-in-up 0.8s ease-out 0.15s both;
-}
-
-.animate-fade-in-up-delay-2 {
-  animation: fade-in-up 0.8s ease-out 0.3s both;
-}
-
-.animate-fade-in-up-delay-3 {
-  animation: fade-in-up 0.8s ease-out 0.5s both;
-}
-
-/* Selection */
-::selection {
-  background: rgba(99, 102, 241, 0.3);
-  color: white;
-}
-
-/* The working app, in the page. Its window keeps the proportions of the screenshot it replaces. */
-.demo-window {
-  aspect-ratio: 2400 / 1520;
-  background: #0c0c0d;
-}
-
-.demo-window iframe {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
+.press {
+  display: inline-flex;
+  align-items: center;
+  min-height: 60px;
+  padding: 0 30px;
   border: 0;
-  opacity: 0;
+  border-radius: 14px;
+  background: var(--lamp);
+  color: var(--on-lamp);
+  font: 600 20px var(--text);
+  text-decoration: none;
+  cursor: pointer;
+  transition: transform 0.15s;
 }
+.press:hover { transform: translateY(-3px) rotate(-1deg); color: var(--on-lamp); }
 
-.demo-window iframe.is-ready {
-  opacity: 1;
+/* ── Header and footer ── */
+.site-header {
+  position: relative;
+  z-index: 3;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 28px;
+  padding-block: 24px;
 }
-
-.demo-caption a {
-  color: #fbbf24;
-  text-decoration: underline;
-  text-underline-offset: 3px;
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  color: var(--ink);
+  font-size: 28px;
+  letter-spacing: -0.03em;
+  text-decoration: none;
 }
+.brand:hover { color: var(--ink); }
+.brand svg { width: 42px; height: 42px; }
+.site-header nav { display: flex; flex-wrap: wrap; gap: 0 26px; }
+.site-header nav a, .site-footer a { display: flex; align-items: center; min-height: 44px; color: var(--ink); text-decoration: none; }
+.site-header nav a { font-weight: 600; font-size: 17px; }
+.site-header nav a:hover, .site-footer a:hover { color: var(--lamp); }
 
-/* Guides */
-.guide-crumb { font-size: 14px; margin-bottom: 14px; color: #8a8a92; }
-.guide-byline { font-size: 14px; color: #8a8a92; margin: 14px 0 28px; }
-.guide-lead { font-size: 1.25rem; line-height: 1.55; color: #e4e4e8; margin-bottom: 8px; }
-.guide h2 { font-size: 1.5rem; font-weight: 700; line-height: 1.25; letter-spacing: -0.01em; color: #fff; margin: 2.5rem 0 0.75rem; text-wrap: balance; }
-.guide p, .guide li { font-size: 1.0625rem; line-height: 1.65; color: #b4b4bc; }
+.site-footer { border-top: 22px solid #5c381d; padding-block: 24px; color: var(--soft); font-size: 16px; }
+.site-footer .column { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 28px; }
+.site-footer nav { display: flex; flex-wrap: wrap; gap: 0 24px; }
+
+/* ── Cats ── */
+.blink { transform-box: fill-box; transform-origin: center; animation: blink 5.5s infinite; }
+@keyframes blink { 0%, 94%, 100% { transform: scaleY(1); } 97% { transform: scaleY(0.06); } }
+.tail { transform-origin: 338px 152px; animation: sway 3.6s ease-in-out infinite; }
+@keyframes sway { 0%, 100% { transform: rotate(5deg); } 50% { transform: rotate(-9deg); } }
+.breathe { transform-box: fill-box; transform-origin: 50% 100%; animation: breathe 4s ease-in-out infinite; }
+@keyframes breathe { 50% { transform: scaleY(1.035); } }
+.bob { animation: bob 2.8s ease-in-out infinite; }
+@keyframes bob { 50% { transform: translateY(9px); } }
+
+/* ── Guides ── */
+.guide { max-width: 768px; margin-inline: auto; padding: 40px 24px 96px; }
+.guide h1 { font-size: clamp(36px, 5vw, 54px); }
+.guide-crumb { margin-bottom: 14px; font-size: 16px; }
+.guide-byline { margin: 18px 0 32px; font-size: 16px; color: var(--quiet); }
+.guide .guide-lead { margin-bottom: 8px; font-size: 21px; line-height: 1.5; color: var(--ink); }
+.guide h2 { margin: 52px 0 14px; font-size: 30px; line-height: 1.1; letter-spacing: -0.03em; }
+.guide p, .guide li { line-height: 1.65; color: var(--soft); }
 .guide p + p { margin-top: 0.9rem; }
-.guide ul { margin: 0.75rem 0 0; padding-left: 1.25rem; list-style: disc; }
+.guide ul { margin-top: 0.75rem; padding-left: 1.25rem; }
 .guide li + li { margin-top: 0.6rem; }
-.guide strong { color: #ededee; font-weight: 600; }
-.guide a { color: #fbbf24; text-decoration: underline; text-underline-offset: 3px; }
-.guide code { font-family: var(--font-mono); font-size: 0.9em; color: #e4e4e8; background: #17171b; padding: 0.1em 0.35em; border-radius: 4px; overflow-wrap: anywhere; }
-.guide pre { margin: 1rem 0; padding: 14px 16px; overflow-x: auto; background: #111114; border: 1px solid #232327; border-radius: 8px; font-size: 14px; line-height: 1.6; }
-.guide pre code { background: none; padding: 0; overflow-wrap: normal; }
+.guide li::marker { color: var(--lamp); }
+.guide strong { color: var(--ink); font-weight: 600; }
+.guide code { padding: 0.1em 0.35em; border-radius: 5px; background: var(--raised); color: #f3d3ae; overflow-wrap: anywhere; }
+.guide pre { margin: 1rem 0; padding: 16px 18px; overflow-x: auto; background: #0d0a07; border: 1px solid #2d221c; border-radius: 12px; font-size: 15px; line-height: 1.6; }
+.guide pre code { padding: 0; background: none; color: #e6dccb; overflow-wrap: normal; }
 .guide-table { margin-top: 1rem; overflow-x: auto; }
-.guide table { width: 100%; min-width: 560px; border-collapse: collapse; font-size: 15px; line-height: 1.45; }
-.guide th, .guide td { padding: 10px 14px 10px 0; text-align: left; vertical-align: top; border-bottom: 1px solid #232327; color: #b4b4bc; }
-.guide th { color: #ededee; font-weight: 600; }
-.guide-cta { margin-top: 3rem; padding-top: 1.5rem; border-top: 1px solid #232327; }
-
-.faq a { color: #fbbf24; text-decoration: underline; text-underline-offset: 3px; }
-.faq code { font-family: var(--font-mono); font-size: 0.9em; color: #e4e4e8; }
+.guide table { width: 100%; min-width: 600px; border-collapse: collapse; font-size: 16px; line-height: 1.45; }
+.guide th, .guide td { padding: 12px 16px 12px 0; text-align: left; vertical-align: top; border-bottom: 1px solid #2d221c; color: var(--soft); }
+.guide th { color: var(--ink); font-weight: 600; }
 .guide td code { overflow-wrap: normal; white-space: nowrap; }
+.guide-cta { margin-top: 56px; padding: 26px 28px; border-radius: 4px 18px 18px 4px; background: #8f3b20 radial-gradient(120% 140% at 90% 0, rgba(255, 200, 110, 0.28), transparent 65%); }
+.guide-cta p, .guide-cta strong { color: var(--on-cloth); }
+.guide-cta a { color: #ffd983; font-weight: 600; }
+
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+}

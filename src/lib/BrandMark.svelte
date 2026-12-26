@@ -1,33 +1,18 @@
 <script lang="ts">
-  // The amber elephant — "elephants never forget" ↔ "never lose a session".
-  // Flat fills so it stays crisp at small sizes.
-  let { size = 22 }: { size?: number } = $props();
+  // Catlog's mark: the ginger cat's head. The name always sits beside it, so it's hidden from
+  // screen readers.
+  let { size = 20 }: { size?: number } = $props();
 </script>
 
-<svg
-  width={size}
-  height={size}
-  viewBox="0 0 32 32"
-  fill="none"
-  aria-hidden="true"
-  class="brand-mark"
->
-  <!-- ears -->
-  <path d="M9 8.2C5 6.4 2.2 9 2.8 13.2c.5 3.5 3.4 4.8 6 3.6z" fill="#f59e0b" />
-  <path d="M23 8.2c4-1.8 6.8.8 6.2 5c-.5 3.5-3.4 4.8-6 3.6z" fill="#f59e0b" />
-  <!-- head -->
-  <path d="M16 6C10.8 6 8 9.4 8 13.8S10.8 21 16 21s8-2.8 8-7.2S21.2 6 16 6z" fill="#f59e0b" />
-  <!-- trunk -->
-  <path d="M13.7 18.5h4.6v6.1c0 1.6-1.1 2.5-2.3 2.5s-2.3-.9-2.3-2.5z" fill="#f59e0b" />
-  <!-- eyes -->
-  <circle cx="12.9" cy="13.3" r="1.2" fill="#241304" />
-  <circle cx="19.1" cy="13.3" r="1.2" fill="#241304" />
+<svg width={size} height={(size * 100) / 92} viewBox="0 0 92 100" aria-hidden="true">
+  <path d="M8 100V34L6 8l22 16c10-4 26-4 36 0L86 8l-2 26v66z" fill="#dd8238" />
+  <circle cx="30" cy="50" r="12" fill="#fff0a8" />
+  <circle cx="62" cy="50" r="12" fill="#fff0a8" />
+  <ellipse cx="30" cy="50" rx="5" ry="9" fill="#2a1406" />
+  <ellipse cx="62" cy="50" rx="5" ry="9" fill="#2a1406" />
+  <path d="M42 66h8l-4 5z" fill="#8a3b2a" />
 </svg>
 
 <style>
-  .brand-mark {
-    display: block;
-    flex-shrink: 0;
-    filter: drop-shadow(0 1px 3px rgba(245, 158, 11, 0.3));
-  }
+  svg { flex-shrink: 0; }
 </style>

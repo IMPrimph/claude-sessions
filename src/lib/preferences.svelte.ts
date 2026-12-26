@@ -1,11 +1,11 @@
 export type DateFormat = "relative" | "absolute";
-export type SearchScope = "all" | "user" | "assistant";
 export type Theme = "dark" | "light" | "bright";
+export type TerminalApp = "Terminal" | "iTerm";
 
 export const THEMES: { value: Theme; label: string; description: string }[] = [
-  { value: "dark", label: "Dark", description: "Neutral charcoal — easy on the eyes" },
-  { value: "light", label: "Light", description: "Soft off-white background" },
-  { value: "bright", label: "Bright", description: "Pure white, maximum contrast" },
+  { value: "dark", label: "Night", description: "True black, lit by one lamp" },
+  { value: "light", label: "Day", description: "Soft paper" },
+  { value: "bright", label: "Bright", description: "Pure white, the most contrast" },
 ];
 
 interface Preferences {
@@ -14,9 +14,11 @@ interface Preferences {
   railHidden: boolean;
   listHidden: boolean;
   theme: Theme;
-  // Whether the user has seen the first-launch explainer about Claude Code's
-  // 30-day session auto-delete and how saving protects against it.
   hasSeenWelcome: boolean;
+  // Where Resume opens a session.
+  terminalApp: TerminalApp;
+  // Set while every new session is saved: when that was turned on, so older ones are left alone.
+  autoSaveSince: number | null;
 }
 
 const STORAGE_KEY = "claude-sessions-prefs";
@@ -26,6 +28,8 @@ const defaults: Preferences = {
   listHidden: false,
   theme: "dark",
   hasSeenWelcome: false,
+  terminalApp: "Terminal",
+  autoSaveSince: null,
 };
 
 function load(): Preferences {
@@ -68,6 +72,16 @@ export function setPanels(railHidden: boolean, listHidden: boolean) {
   persistPreferences();
 }
 
+export function setTerminalApp(value: TerminalApp) {
+  preferences.terminalApp = value;
+  persistPreferences();
+}
+
+export function setAutoSave(enabled: boolean) {
+  preferences.autoSaveSince = enabled ? Date.now() : null;
+  persistPreferences();
+}
+
 export function dismissWelcome() {
   preferences.hasSeenWelcome = true;
   persistPreferences();
@@ -80,4 +94,9 @@ export function persistPreferences() {
   } catch {
     // localStorage can throw in private mode — preferences just won't persist
   }
+}
+
+// What the Resume button says for a session.
+export function resumeLabel(session: { chatgpt_url?: string | null }): string {
+  return session.chatgpt_url ? "Continue in ChatGPT" : `Resume in ${preferences.terminalApp}`;
 }

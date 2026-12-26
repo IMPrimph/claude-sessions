@@ -1,6 +1,6 @@
 [package]
 name = "claude-sessions"
-version = "1.4.0"
+version = "1.5.0"
 edition = "2021"
 
 [lib]
@@ -29,6 +29,11 @@ rustls = { version = "0.23", default-features = false, features = ["ring"] }
 
 # The dev build parses gigabytes of logs at startup. Unoptimized that takes about 30s, so
 # optimize it while keeping it debuggable.
+# Stripping leaves a string table that macOS 27 refuses to load, so compiler plugins fail with
+# "can't find crate" and the release build stops.
+[profile.release]
+strip = "none"
+
 [profile.dev]
 opt-level = 1
 

@@ -3,7 +3,7 @@
   import type { Bookmark, GlobalSearchResult, SessionInfo } from "./types";
   import { preferences } from "./preferences.svelte";
   import ToolIcon from "./ToolIcon.svelte";
-  import { CHATGPT_GROUP, formatRowTime, formatToolName, sessionTitle, timeMs } from "./format";
+  import { CHATGPT_GROUP, clothClass, dateGroup, formatRowTime, formatToolFullName, formatToolName, isRunning, searchWords, sessionTitle, toolOf } from "./format";
   import { dialogIsOpen } from "./dialog";
 
   let {
@@ -15,7 +15,9 @@
     savedSessionIds,
     loading,
     showProject,
-    searchQuery,
+    tools,
+    toolCounts,
+    searchQuery = $bindable(),
     searchResults,
     searching,
     savedMode,
@@ -23,7 +25,9 @@
     toolFilter,
     problems,
     notice = "",
-    onClearToolFilter,
+    onToolFilter,
+    onRevealSearch,
+    onSearchDismissed,
     onSelect,
     onOpenResult,
     onOpenBookmark,
@@ -41,6 +45,9 @@
     loading: boolean;
     // Across projects, each row needs to say which project it belongs to.
     showProject: boolean;
+    // Every tool with sessions on this Mac, and how many each has in the current scope.
+    tools: string[];
+    toolCounts: Map<string, number>;
     searchQuery: string;
     searchResults: GlobalSearchResult[];
     searching: boolean;
@@ -51,15 +58,17 @@
     problems: string[];
     // Work under way that the list will pick up, such as fetching threads stored in ChatGPT.
     notice?: string;
-    onClearToolFilter: () => void;
-    onSelect: (session: SessionInfo) => void;
+    onToolFilter: (tool: string) => void;
+    onRevealSearch: () => void;
+    // Search was dismissed with Esc, so focus and the small-window pane go back where they were.
+    onSearchDismissed: () => void;
+    // browsing: moved here with the arrow keys, so it's a look rather than a decision to open.
+    onSelect: (session: SessionInfo, browsing?: boolean) => void;
     onOpenResult: (result: GlobalSearchResult) => void;
     onOpenBookmark: (bookmark: Bookmark) => void;
     onRemoveBookmark: (bookmarkId: string) => void;
   } = $props();
 
-  const RUNNING_WINDOW_MS = 2 * 60 * 1000;
-  const CLOCK_TOLERANCE_MS = 60 * 1000;
   // The backend returns at most this many search results.
   const RESULT_LIMIT = 50;
 
@@ -73,6 +82,33 @@
     return () => clearInterval(timer);
   });
 
+  let searchInput: HTMLInputElement | undefined = $state();
+
+  // The list may be hidden when this is pressed, so wait for it to come back.
+  async function handleWindowKeydown(event: KeyboardEvent) {
+    if ((event.metaKey || event.ctrlKey) && event.key === "k" && !dialogIsOpen()) {
+      event.preventDefault();
+      onRevealSearch();
+      await tick();
+      searchInput?.focus();
+      searchInput?.select();
+      return;
+    }
+    handleKeydown(event);
+  }
+
+  function handleSearchKeydown(event: KeyboardEvent) {
+    if (event.key === "Escape") {
+      searchQuery = "";
+      searchInput?.blur();
+      onSearchDismissed();
+    }
+    if (event.key === "ArrowDown") {
+      event.preventDefault();
+      document.querySelector<HTMLElement>(".board .scroll button.row")?.focus();
+    }
+  }
+
   let isSearching = $derived(searchQuery.trim().length > 0);
   let showingMessages = $derived(savedMode && savedTab === "messages");
 
@@ -81,9 +117,9 @@
   // Names match the moment you type, while the slower search reads every message. Only the
   // title counts: the search behind it doesn't look at project names either.
   let nameMatches = $derived.by((): GlobalSearchResult[] => {
-    const words = searchQuery.toLowerCase().split(/\s+/).filter(Boolean);
+    const words = searchWords(searchQuery);
     return allSessions
-      .filter((session) => toolFilter === "all" || session.tool === toolFilter)
+      .filter((session) => toolFilter === "all" || toolOf(session) === toolFilter)
       .filter((session) => {
         const name = sessionTitle(session).toLowerCase();
         return words.every((word) => name.includes(word));
@@ -91,7 +127,7 @@
       .slice(0, RESULT_LIMIT)
       .map((session) => ({
         session_id: session.session_id,
-        tool: session.tool,
+        tool: toolOf(session),
         project_name: session.project_name,
         project_path: session.project_path,
         session_name: sessionTitle(session),
@@ -109,23 +145,10 @@
     return [...searchResults, ...nameMatches.filter((result) => !found.has(result.jsonl_path))].slice(0, RESULT_LIMIT);
   });
 
-  // Newest-first groups read as a timeline; oldest-first is a plain list with the same headings.
-  // Calendar days rather than 24-hour steps, so clock changes don't move a session between groups.
-  function dateGroup(isoDate: string | null): string {
-    const time = timeMs(isoDate);
-    if (time === 0) return "No date";
-    const today = new Date(now);
-    const daysAgo = (days: number) => new Date(today.getFullYear(), today.getMonth(), today.getDate() - days).getTime();
-    if (time >= daysAgo(0)) return "Today";
-    if (time >= daysAgo(1)) return "Yesterday";
-    if (time >= daysAgo(7)) return "Previous 7 days";
-    return new Date(time).toLocaleDateString([], { month: "long", year: "numeric" });
-  }
-
   let groups = $derived.by(() => {
     const grouped: { label: string; sessions: SessionInfo[] }[] = [];
     for (const session of orderedSessions) {
-      const label = dateGroup(session.modified);
+      const label = dateGroup(session.modified, now);
       const last = grouped[grouped.length - 1];
       if (last?.label === label) last.sessions.push(session);
       else grouped.push({ label, sessions: [session] });
@@ -149,13 +172,6 @@
     return labels.get(path) ?? (name || path);
   }
 
-  function isRunning(session: SessionInfo): boolean {
-    // The clock ticks every 30 seconds, so a fresh write can look slightly ahead of it. Anything
-    // further ahead is a bad timestamp, not a running session.
-    const age = now - timeMs(session.last_written);
-    return age < RUNNING_WINDOW_MS && age > -CLOCK_TOLERANCE_MS;
-  }
-
   function forkParentTitle(session: SessionInfo): string {
     const parent = allSessions.find((entry) => entry.session_id === session.forked_from_session_id);
     return parent ? sessionTitle(parent, 40) : "another session";
@@ -166,15 +182,6 @@
     const words = searchQuery.trim().split(/\s+/).filter(Boolean).map((word) => word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
     if (words.length === 0) return [{ text, matched: false }];
     return text.split(new RegExp(`(${words.join("|")})`, "gi")).map((part, index) => ({ text: part, matched: index % 2 === 1 }));
-  }
-
-  // Values seen per row, so a value flips when it changes rather than whenever a row appears.
-  const lastSeen = new Map<string, unknown>();
-
-  function hasChanged(rowKey: string, value: unknown): boolean {
-    const changed = lastSeen.has(rowKey) && lastSeen.get(rowKey) !== value;
-    lastSeen.set(rowKey, value);
-    return changed;
   }
 
   // Arrows belong to the list only while focus is in it, so they still scroll a conversation
@@ -199,7 +206,7 @@
     event.preventDefault();
     const currentIndex = flatSessions.findIndex((session) => session.jsonl_path === selectedPath);
     const nextIndex = currentIndex === -1 ? 0 : (currentIndex + step + flatSessions.length) % flatSessions.length;
-    onSelect(flatSessions[nextIndex]);
+    onSelect(flatSessions[nextIndex], true);
     await tick();
     const selectedRow = document.querySelector<HTMLElement>(".board .row.selected");
     selectedRow?.scrollIntoView({ block: "nearest" });
@@ -207,20 +214,59 @@
   }
 </script>
 
-<svelte:window onkeydown={handleKeydown} />
+<svelte:window onkeydown={handleWindowKeydown} />
 
 {#snippet highlighted(text: string)}
   {#each matchParts(text) as part}{#if part.matched}<mark>{part.text}</mark>{:else}{part.text}{/if}{/each}
 {/snippet}
 
-<section class="board" aria-label="Sessions">
+{#snippet cover(tool: string)}
+  <span class="cover tool" title={formatToolFullName(tool)}><ToolIcon {tool} size={14} /><span class="tool-name">{formatToolName(tool)}</span></span>
+{/snippet}
+
+<section class="board" class:wide={isSearching} aria-label="Sessions">
+  <div class="find">
+    <div class="search">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7.500" /><path d="m21 21-4.500-4.500" /></svg>
+      <input
+        type="text"
+        placeholder="Find anything"
+        aria-label="Search all sessions"
+        autocomplete="off"
+        spellcheck="false"
+        bind:value={searchQuery}
+        bind:this={searchInput}
+        onkeydown={handleSearchKeydown}
+      />
+      {#if searchQuery}
+        <button class="clear" onclick={() => { searchQuery = ""; searchInput?.focus(); }} aria-label="Clear search" title="Clear search (Esc)">
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12" /></svg>
+        </button>
+      {:else}
+        <kbd>⌘K</kbd>
+      {/if}
+    </div>
+    {#if tools.length > 1}
+      <div class="tool-filter" role="group" aria-label="Filter by tool">
+        <button class:active={toolFilter === "all"} aria-pressed={toolFilter === "all"} onclick={() => onToolFilter("all")}>All</button>
+        {#each tools as tool (tool)}
+          <button class:active={toolFilter === tool} aria-pressed={toolFilter === tool} title={formatToolFullName(tool)} onclick={() => onToolFilter(tool)}>
+            <ToolIcon {tool} size={15} /><span class:tool-name={!isSearching}>{formatToolName(tool)}</span>{#if !isSearching}<span class="tool-count">{toolCounts.get(tool) ?? 0}</span>{/if}
+          </button>
+        {/each}
+      </div>
+    {:else if loading}
+      <!-- Holds the filter's place, so the list doesn't jump when the second tool turns up. -->
+      <div class="tool-filter tool-filter-reserved" aria-hidden="true"></div>
+    {/if}
+  </div>
   {#each problems as problem, index (index)}
     <p class="problem" role="alert">{problem}</p>
   {/each}
   {#if notice}<p class="reading" role="status">{notice}</p>{/if}
   {#if isSearching}
     <header class="board-head">
-      <h2>Results</h2>
+      <h2 class="big">Found</h2>
       <span class="head-note" role="status">{searching ? "Searching messages…" : visibleResults.length >= RESULT_LIMIT ? `Newest ${RESULT_LIMIT} sessions` : `${visibleResults.length} session${visibleResults.length === 1 ? "" : "s"}`}</span>
     </header>
     {#if searching}<div class="progress" role="progressbar" aria-label="Searching"></div>{/if}
@@ -229,24 +275,23 @@
         <p class="empty" role="status">Searching every session. Large histories can take a few seconds.</p>
       {/if}
       {#each visibleResults as result, index (index)}
-        <button class="row result" class:selected={selectedPath === result.jsonl_path} aria-current={selectedPath === result.jsonl_path ? "true" : undefined} tabindex={result.jsonl_path === resultTabStop ? 0 : -1} onclick={(event) => { event.currentTarget.focus(); onOpenResult(result); }}>
-          <span class="time">{formatRowTime(result.timestamp, now, preferences.dateFormat)}</span>
-          <span class="tool" title={formatToolName(result.tool)}><ToolIcon tool={result.tool} size={15} /><span class="tool-name">{formatToolName(result.tool)}</span></span>
+        <button class="row result {clothClass(result.tool, result.session_id)}" class:selected={selectedPath === result.jsonl_path} aria-current={selectedPath === result.jsonl_path ? "true" : undefined} tabindex={result.jsonl_path === resultTabStop ? 0 : -1} onclick={(event) => { event.currentTarget.focus({ preventScroll: true }); onOpenResult(result); }}>
+          {@render cover(result.tool)}
           <span class="body">
             <span class="title">{@render highlighted(result.session_name)}</span>
-            <span class="meta"><span class="project">{projectLabel(result.project_path, result.project_name)}</span></span>
             {#if result.matched_text}<span class="snippet">{@render highlighted(result.matched_text)}</span>{/if}
+            <span class="meta"><span class="time">{formatRowTime(result.timestamp, now, preferences.dateFormat)}</span><span class="project">{projectLabel(result.project_path, result.project_name)}</span></span>
           </span>
         </button>
       {:else}
         {#if !searching}
-          <p class="empty"><strong>Nothing matches “{searchQuery.trim()}”.</strong> Search covers session names and what you and the agent wrote. Tool output isn't searched.</p>
+          <p class="empty"><strong>Nothing matches “{searchQuery.trim()}”.</strong> Catlog looked through every session name, prompt and reply. Command output isn't searched.</p>
         {/if}
       {/each}
     </div>
   {:else}
     <header class="board-head">
-      <h2>{heading}</h2>
+      <h2 class="big">{heading}</h2>
       {#if savedMode}
         <div class="saved-tabs" role="group" aria-label="Saved items">
           <button class:active={savedTab === "sessions"} aria-pressed={savedTab === "sessions"} onclick={() => (savedTab = "sessions")}>Sessions</button>
@@ -262,10 +307,9 @@
         {#each bookmarks as bookmark (bookmark.id)}
           {@const isGone = !loading && !knownSessionIds.has(bookmark.session_id)}
           <div class="row bookmark">
-            <span class="time">{formatRowTime(bookmark.timestamp, now, preferences.dateFormat)}</span>
             <button class="bookmark-open" disabled={isGone} onclick={() => onOpenBookmark(bookmark)}>
               <span class="title">{bookmark.preview}</span>
-              <span class="meta"><span>{bookmark.role === "user" ? "You" : "Agent"}</span><span class="project">{projectLabel(bookmark.project_path, bookmark.project_name)}</span></span>
+              <span class="meta"><span class="time">{formatRowTime(bookmark.timestamp, now, preferences.dateFormat)}</span><span>{bookmark.role === "user" ? "You" : "Agent"}</span><span class="project">{projectLabel(bookmark.project_path, bookmark.project_name)}</span></span>
               {#if isGone}<span class="gone">This session is no longer on this Mac.</span>{/if}
             </button>
             {#if isGone}
@@ -288,32 +332,31 @@
           <p class="reading" role="status">Reading your session history. The first load takes the longest.</p>
           {#if sessions.length === 0}
             {#each { length: 8 } as _, index (index)}
-              <div class="skeleton" aria-hidden="true"><i></i><i></i><span><i></i><i></i></span></div>
+              <div class="skeleton" aria-hidden="true"><i></i><span><i></i><i></i></span></div>
             {/each}
           {/if}
         {/if}
         {#each groups as group, groupIndex (groupIndex)}
           <h3>{group.label}<span>{group.sessions.length}</span></h3>
           {#each group.sessions as session (session.jsonl_path)}
-            {@const running = isRunning(session)}
-            <button class="row" class:selected={selectedPath === session.jsonl_path} aria-current={selectedPath === session.jsonl_path ? "true" : undefined} tabindex={session.jsonl_path === sessionTabStop ? 0 : -1} onclick={(event) => { event.currentTarget.focus(); onSelect(session); }}>
-              {#key running ? "now" : session.modified}
-                <span class="time" class:flip={hasChanged(`${session.session_id}:time`, running ? "now" : session.modified)} class:running>
-                  {#if running}<i class="lamp" aria-hidden="true"></i>Now{:else}{formatRowTime(session.modified, now, preferences.dateFormat, group.label === "Yesterday")}{/if}
-                </span>
-              {/key}
-              <span class="tool" title={formatToolName(session.tool)}><ToolIcon tool={session.tool} size={15} /><span class="tool-name">{formatToolName(session.tool)}</span></span>
+            {@const tool = toolOf(session)}
+            <button class="row {clothClass(tool, session.session_id)}" class:selected={selectedPath === session.jsonl_path} aria-current={selectedPath === session.jsonl_path ? "true" : undefined} tabindex={session.jsonl_path === sessionTabStop ? 0 : -1} onclick={(event) => { event.currentTarget.focus({ preventScroll: true }); onSelect(session); }}>
+              {@render cover(tool)}
               <span class="body">
                 <span class="title" title={sessionTitle(session)}>{sessionTitle(session, 80)}</span>
                 <span class="meta">
-                  {#if showProject}<span class="project">{projectLabel(session.project_path, session.project_name)}</span>{/if}
-                  {#if session.chatgpt_url && session.project_path !== CHATGPT_GROUP}<span class="flag" title="Stored in ChatGPT. Evertusk keeps a copy.">ChatGPT</span>{/if}
-                  {#if savedSessionIds.has(session.session_id) && !savedMode}<span class="flag saved">Saved</span>{/if}
-                  {#if session.archived_in_tool}<span class="flag" title="Archived inside {formatToolName(session.tool)}. Different from Saved, which keeps a copy in Evertusk.">Archived</span>{/if}
+                  {#if isRunning(session, now)}
+                    <span class="time running"><i class="lamp" aria-hidden="true"></i>Running</span>
+                  {:else}
+                    <span class="time">{formatRowTime(session.modified, now, preferences.dateFormat, group.label === "Yesterday")}</span>
+                  {/if}
+                  {#if showProject && session.project_path !== CHATGPT_GROUP}<span class="project">{projectLabel(session.project_path, session.project_name)}</span>{/if}
+                  <span class="num">{session.conversation_count} prompt{session.conversation_count === 1 ? "" : "s"}</span>
+                  {#if savedSessionIds.has(session.session_id) && !savedMode}
+                    <span class="flag saved"><svg width="9" height="12" viewBox="0 0 9 12" fill="currentColor" aria-hidden="true"><path d="M0 0h9v12L4.500 8.500 0 12z" /></svg>Saved</span>
+                  {/if}
+                  {#if session.archived_in_tool}<span class="flag" title="Archived inside {formatToolName(tool)}. Different from Saved, which keeps a copy in Catlog.">Archived</span>{/if}
                   {#if session.forked_from_session_id}<span class="flag" title="Forked from {forkParentTitle(session)}">Forked</span>{/if}
-                  {#key session.conversation_count}
-                    <span class="num" class:flip={hasChanged(`${session.session_id}:prompts`, session.conversation_count)}>{session.conversation_count} prompt{session.conversation_count === 1 ? "" : "s"}</span>
-                  {/key}
                 </span>
               </span>
             </button>
@@ -323,11 +366,11 @@
             <p class="empty">
               {#if toolFilter !== "all"}
                 <strong>No {formatToolName(toolFilter)} sessions {savedMode ? "saved" : "here"}.</strong>
-                <button class="show-all" onclick={onClearToolFilter}>Show all tools</button>
+                <button class="show-all" onclick={() => onToolFilter("all")}>Show all tools</button>
               {:else if savedMode}
-                <strong>Nothing saved yet.</strong> Click Save on a Claude Code session to keep a copy after Claude Code's cleanup.
+                <strong>Nothing saved yet.</strong> Press Save on a session to keep a full copy of it here.
               {:else}
-                <strong>No sessions here.</strong> Sessions appear once Claude Code or Codex has run on this Mac.
+                <strong>No sessions here.</strong> Sessions appear once Claude Code, Codex or OpenCode has run on this Mac.
               {/if}
             </p>
           {/if}
@@ -339,43 +382,132 @@
 
 <style>
   .board {
-    width: 384px;
-    flex-shrink: 0;
-    height: 100%;
     display: flex;
     flex-direction: column;
+    flex-shrink: 0;
+    width: 352px;
+    height: 100%;
     min-height: 0;
-    background: var(--bg-app);
+    background: var(--ground);
     border-right: 1px solid var(--border);
+    transition: width 0.25s;
   }
 
+  .board.wide { width: 492px; }
+
+  .find { padding: 12px 12px 0; }
+
+  .search {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    height: 40px;
+    padding: 0 8px 0 13px;
+    background: var(--bg-panel);
+    border: 1px solid var(--border);
+    border-radius: 11px;
+    color: var(--text-muted);
+  }
+
+  .search:focus-within,
+  .wide .search { border-color: var(--focus); }
+  .search > svg { flex-shrink: 0; }
+
+  .search input {
+    flex: 1;
+    min-width: 0;
+    height: 100%;
+    background: transparent;
+    border: none;
+    outline: none;
+    font: 500 15px var(--font-text);
+    color: var(--text-primary);
+  }
+
+  .search input::placeholder { color: var(--text-muted); }
+
+  .search kbd {
+    padding: 2px 7px;
+    background: var(--bg-elevated);
+    border-radius: 6px;
+    font: 12.5px var(--font-text);
+    color: var(--text-secondary);
+  }
+
+  .clear {
+    flex-shrink: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 26px;
+    height: 26px;
+    background: none;
+    border: none;
+    border-radius: 7px;
+    color: var(--text-muted);
+    cursor: pointer;
+  }
+
+  .clear:hover { background: var(--bg-hover); color: var(--text-primary); }
+
+  .tool-filter {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 2px;
+    padding-top: 9px;
+  }
+
+  .tool-filter-reserved { height: 37px; }
+
+  .tool-filter button {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 28px;
+    padding: 0 9px;
+    background: transparent;
+    border: none;
+    border-radius: 99px;
+    font: 500 12.5px var(--font-text);
+    color: var(--text-secondary);
+    cursor: pointer;
+  }
+
+  .tool-filter button:hover { background: var(--bg-hover); }
+
+  .tool-filter button.active {
+    background: var(--strong);
+    color: var(--onstrong);
+  }
+
+  .tool-filter button.active :global(.tool-icon) { color: inherit; }
+  .tool-count { font-variant-numeric: tabular-nums; }
+
   .reading {
-    padding: 10px 14px;
-    border-bottom: 1px solid var(--border);
-    font-size: 12px;
-    line-height: 1.4;
+    padding: 8px 14px;
+    font-size: 12.5px;
+    line-height: 1.45;
     color: var(--text-muted);
   }
 
   /* Same columns as a real row, so nothing jumps when the sessions arrive. */
   .skeleton {
-    display: grid;
-    grid-template-columns: 72px 22px minmax(0, 1fr);
-    gap: 0 6px;
-    padding: 12px 14px;
-    border-bottom: 1px solid var(--border);
+    display: flex;
+    gap: 13px;
+    padding: 9px 10px;
   }
 
   .skeleton i {
     display: block;
     height: 9px;
-    width: 70%;
-    border-radius: 2px;
+    border-radius: 3px;
     background: var(--bg-hover);
     animation: skeleton-pulse 1.4s ease-in-out infinite;
   }
 
-  .skeleton span i:first-child { width: 85%; margin-bottom: 7px; }
+  .skeleton > i { width: 27px; height: 36px; }
+  .skeleton span { flex: 1; padding-top: 5px; }
+  .skeleton span i:first-child { width: 85%; margin-bottom: 8px; }
   .skeleton span i:last-child { width: 55%; }
 
   @keyframes skeleton-pulse {
@@ -384,10 +516,10 @@
 
   .problem {
     padding: 8px 14px;
+    margin-top: 10px;
     background: var(--danger-soft);
-    border-bottom: 1px solid var(--border);
-    font-size: 12px;
-    line-height: 1.4;
+    font-size: 12.5px;
+    line-height: 1.45;
     overflow-wrap: anywhere;
     color: var(--danger);
   }
@@ -396,10 +528,9 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 8px;
+    gap: 10px;
     min-height: 46px;
-    padding: 8px 14px;
-    border-bottom: 1px solid var(--border);
+    padding: 12px 14px 4px;
   }
 
   h2 {
@@ -408,46 +539,49 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    font-size: 14px;
-    font-weight: 600;
+    font-size: 18px;
+    line-height: 1.3;
     color: var(--text-primary);
   }
 
   .head-note {
     flex-shrink: 0;
-    font-size: 12px;
+    font-size: 13px;
+    font-variant-numeric: tabular-nums;
     color: var(--text-muted);
   }
 
   .sort,
   .saved-tabs button {
     flex-shrink: 0;
-    min-height: 24px;
-    padding: 3px 8px;
+    min-height: 26px;
+    padding: 0 8px;
     background: transparent;
-    border: 1px solid var(--border);
-    border-radius: 5px;
-    font-size: 12px;
+    border: none;
+    border-radius: 7px;
+    font: 13px var(--font-text);
     color: var(--text-muted);
     cursor: pointer;
   }
 
   .sort:hover,
-  .saved-tabs button:hover { color: var(--text-primary); }
+  .saved-tabs button:hover { background: var(--bg-hover); color: var(--text-primary); }
 
   .saved-tabs {
     display: flex;
-    gap: 4px;
+    gap: 2px;
   }
 
   .saved-tabs button.active {
     background: var(--bg-selected);
+    font-weight: 600;
     color: var(--text-primary);
   }
 
   .scroll {
     flex: 1;
     min-height: 0;
+    padding: 0 8px 12px;
     overflow-y: auto;
   }
 
@@ -457,9 +591,9 @@
     z-index: 1;
     display: flex;
     gap: 6px;
-    padding: 12px 14px 5px;
-    background: var(--bg-app);
-    font-size: 12px;
+    padding: 12px 8px 5px;
+    background: var(--ground);
+    font-size: 12.5px;
     font-weight: 600;
     color: var(--text-muted);
   }
@@ -467,94 +601,70 @@
   h3 span {
     font-weight: 400;
     font-variant-numeric: tabular-nums;
-    color: var(--text-faint);
   }
 
-  /* Fixed columns: the eye runs straight down time and tool, like a departure board. */
   .row {
-    display: grid;
-    grid-template-columns: 72px 22px minmax(0, 1fr);
-    gap: 0 6px;
-    align-items: baseline;
+    display: flex;
+    gap: 13px;
     width: 100%;
-    padding: 9px 14px;
+    padding: 9px 10px;
     background: transparent;
     border: none;
-    border-bottom: 1px solid var(--border);
+    border-radius: 10px;
     text-align: left;
+    font: 13.5px/1.4 var(--font-text);
     color: var(--text-secondary);
     cursor: pointer;
   }
 
   .row:hover { background: var(--bg-hover); }
   /* .scroll clips anything outside the row, so the focus ring sits inside it. */
-  .row:focus-visible {
-    outline: 1px solid var(--accent);
-    outline-offset: -1px;
-  }
-  .row.selected { background: var(--bg-selected); }
-  .row.selected .time { color: var(--accent-text); }
+  .row:focus-visible { outline-offset: -2px; }
+  .row.selected { background: var(--tint); }
+
+  .cover { transition: transform 0.25s cubic-bezier(0.3, 1.5, 0.5, 1); margin-top: 1px; }
+  .row:hover .cover { transform: translateY(-2px) rotate(-4deg); }
 
   .show-all {
     padding: 0;
     background: none;
     border: none;
-    font-size: 13px;
+    font: 13.5px var(--font-text);
     color: var(--text-secondary);
     text-decoration: underline;
     cursor: pointer;
   }
 
   .time {
-    display: flex;
+    display: inline-flex;
     align-items: center;
-    gap: 5px;
-    font-size: 12px;
+    gap: 6px;
     font-variant-numeric: tabular-nums;
-    white-space: nowrap;
-    color: var(--text-muted);
   }
 
-  .time.running { color: var(--accent-text); }
+  .time.running { font-weight: 600; color: var(--ok); }
 
   mark {
-    background: var(--accent-soft);
+    padding: 0 2px;
+    background: var(--glow);
+    border-radius: 4px;
     color: var(--text-primary);
-    border-radius: 2px;
   }
 
   .lamp {
-    width: 6px;
-    height: 6px;
     flex-shrink: 0;
+    width: 7px;
+    height: 7px;
+    background: currentColor;
     border-radius: 50%;
-    background: var(--accent);
-    animation: lamp 1.6s ease-in-out infinite;
+    animation: lamp 1.8s ease-in-out infinite;
   }
 
   @keyframes lamp {
     50% { opacity: 0.35; }
   }
 
-  /* A value that changes turns over into place, like a flap on a departure board. */
-  .flip {
-    display: inline-flex;
-    transform-origin: 50% 40%;
-    animation: flap 320ms cubic-bezier(0.16, 1, 0.3, 1);
-  }
-
-  @keyframes flap {
-    from { opacity: 0; transform: perspective(160px) rotateX(-68deg); }
-  }
-
-  .tool {
-    display: flex;
-    align-items: center;
-    align-self: start;
-    height: 18px;
-  }
-
-  /* The icon is what you scan; screen readers still get the name. */
+  /* The mark is what you scan; screen readers still get the name. */
   .tool-name {
     position: absolute;
     width: 1px;
@@ -566,6 +676,7 @@
 
   .body {
     display: flex;
+    flex: 1;
     flex-direction: column;
     gap: 2px;
     min-width: 0;
@@ -578,8 +689,8 @@
     -webkit-box-orient: vertical;
     overflow: hidden;
     overflow-wrap: anywhere;
-    font-size: 13px;
-    font-weight: 500;
+    font-size: 14px;
+    font-weight: 600;
     line-height: 1.35;
     color: var(--text-primary);
   }
@@ -589,28 +700,33 @@
   .meta {
     display: flex;
     flex-wrap: wrap;
-    gap: 0 8px;
-    height: 1.35em;
-    line-height: 1.35;
+    gap: 0 9px;
+    height: 1.45em;
+    line-height: 1.45;
     overflow: hidden;
     white-space: nowrap;
-    font-size: 12px;
+    font-size: 12.5px;
     color: var(--text-muted);
   }
 
+  .row.selected .meta { color: var(--text-secondary); }
+
   .project {
-    max-width: 130px;
+    max-width: 150px;
     overflow: hidden;
     text-overflow: ellipsis;
-    color: var(--text-secondary);
   }
 
-  .num {
-    font-variant-numeric: tabular-nums;
-  }
+  .num { font-variant-numeric: tabular-nums; }
+  .flag { font-weight: 500; }
 
-  .flag { color: var(--text-muted); font-weight: 500; }
-  .flag.saved { color: var(--accent-text); }
+  .flag.saved {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-weight: 600;
+    color: var(--accent-text);
+  }
 
   .snippet {
     display: -webkit-box;
@@ -619,19 +735,15 @@
     -webkit-box-orient: vertical;
     overflow: hidden;
     overflow-wrap: anywhere;
-    margin-top: 2px;
-    font-size: 12px;
-    line-height: 1.4;
-    color: var(--text-muted);
+    line-height: 1.45;
+    color: var(--text-secondary);
   }
 
-  .row.bookmark {
-    grid-template-columns: 72px minmax(0, 1fr) auto;
-    cursor: default;
-  }
+  .row.bookmark { cursor: default; }
 
   .bookmark-open {
     display: flex;
+    flex: 1;
     flex-direction: column;
     gap: 2px;
     min-width: 0;
@@ -639,46 +751,46 @@
     background: none;
     border: none;
     text-align: left;
+    font: inherit;
     cursor: pointer;
   }
 
   .bookmark-open:disabled { cursor: default; }
   .bookmark-open:disabled .title { color: var(--text-muted); }
 
-  .gone { font-size: 12px; color: var(--danger); }
+  .gone { font-size: 12.5px; color: var(--danger); }
 
   .remove-text {
     align-self: start;
-    min-height: 24px;
-    padding: 2px 8px;
-    background: transparent;
-    border: 1px solid var(--border-strong);
-    border-radius: 5px;
-    font-size: 12px;
-    color: var(--text-secondary);
+    min-height: 26px;
+    padding: 0 10px;
+    background: var(--bg-elevated);
+    border: none;
+    border-radius: 7px;
+    font: 500 12.5px var(--font-text);
+    color: var(--text-primary);
     cursor: pointer;
   }
 
-  .remove-text:hover { color: var(--text-primary); }
-
   .remove {
     display: flex;
+    flex-shrink: 0;
     align-items: center;
     justify-content: center;
-    width: 24px;
-    height: 24px;
+    width: 26px;
+    height: 26px;
     background: none;
     border: none;
-    border-radius: 4px;
-    color: var(--text-faint);
+    border-radius: 7px;
+    color: var(--text-muted);
     cursor: pointer;
   }
 
   .remove:hover { color: var(--danger); }
 
   .empty {
-    padding: 28px 18px;
-    font-size: 13px;
+    padding: 28px 14px;
+    font-size: 13.5px;
     line-height: 1.5;
     color: var(--text-muted);
   }
@@ -686,16 +798,18 @@
   .empty strong {
     display: block;
     margin-bottom: 3px;
-    font-weight: 500;
+    font-size: 16px;
+    font-weight: 600;
     color: var(--text-primary);
     overflow-wrap: anywhere;
   }
 
-  @media (prefers-reduced-motion: reduce) {
-    .flip, .lamp, .skeleton i { animation: none; }
+  @media (max-width: 1240px) {
+    .board { width: 326px; }
+    .board.wide { width: 400px; }
   }
 
   @media (max-width: 1000px) {
-    .board { flex: 1; width: auto; min-width: 0; }
+    .board, .board.wide { flex: 1; width: auto; min-width: 0; transition: none; }
   }
 </style>

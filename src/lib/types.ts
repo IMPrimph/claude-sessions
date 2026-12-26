@@ -15,7 +15,7 @@ export interface SessionInfo {
   session_id: string;
   // Which agent wrote this session: "claude" or "codex".
   tool: string;
-  // Archived inside the tool itself, which is different from saved in Evertusk.
+  // Archived inside the tool itself, which is different from saved in Catlog.
   archived_in_tool: boolean;
   summary: string | null;
   custom_title: string | null;
@@ -42,6 +42,15 @@ export interface ChatgptStatus {
   enabled: boolean;
   saved: number;
   known: number;
+}
+
+// Where saved copies live, how many there are and how big.
+export interface ArchiveInfo {
+  path: string;
+  session_count: number;
+  chatgpt_count: number;
+  total_bytes: number;
+  is_custom: boolean;
 }
 
 export interface GlobalSearchResult {
