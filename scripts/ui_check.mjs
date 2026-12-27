@@ -116,7 +116,11 @@ function installMockBackend(options) {
   // Tools append bookkeeping long after the last message: the row dates from the message, the lamp from the file.
   const stillWritten = makeSession("written", "Still being written", "/p/written.jsonl", twoDaysAgo, new Date().toISOString());
   const longQuiet = makeSession("quiet", "Long quiet", "/p/quiet.jsonl", hourAgo);
-  const extraSessions = { search: [searchSession, markdownSession], times: [stillWritten, longQuiet], duplicates: [makeSession("live", "Live session", "/p/live.jsonl")] };
+  // What saving, resuming and the project page have to get right.
+  const inGoneFolder = { ...makeSession("gonefolder", "In a gone folder", "/p/gonefolder.jsonl", new Date().toISOString(), hourAgo), project_path: "/gone/old", project_name: "old" };
+  const chatgptThread = { ...makeSession("thread", "A ChatGPT thread", "/archive/chatgpt/thread.json.zst", hourAgo), tool: "codex", chatgpt_url: "https://chatgpt.com/c/1" };
+  const undated = { ...makeSession("undated", "No start date", "/p/undated.jsonl", twoDaysAgo), created: null };
+  const extraSessions = { saving: [longQuiet, inGoneFolder, chatgptThread, undated], search: [searchSession, markdownSession], times: [stillWritten, longQuiet], duplicates: [makeSession("live", "Live session", "/p/live.jsonl")] };
   const stats = (jsonlPath) => ({
     input_tokens: 1, output_tokens: 1, cache_read_tokens: 0, cache_creation_tokens: 0, assistant_count: 1, user_prompt_count: isCodex(jsonlPath) ? 7 : 1, thinking_block_count: 1, models: [], tool_counts: [],
     hooks: jsonlPath === markdownSession.jsonl_path ? [{ event: "Stop", runs: 4, failures: 3 }] : [], active_ms: 0, active_is_partial: false, cost_is_partial: false, agent_output_tokens: 0, agent_input_tokens: 0, inherited_prompts: 0,
@@ -134,7 +138,7 @@ function installMockBackend(options) {
   ];
   const toolResult = { content: "boom", is_error: true, persisted_path: null, image_count: 0 };
   window.__backend = {
-    calls: [], messageDelay: 0, scanDelay: options.scanDelay ?? 400, changesDelay: 0, archiveFails: false, delays: {}, lastWritten: {}, attacked: false, sanitized: [], intervals: [],
+    calls: [], messageDelay: 0, scanDelay: options.scanDelay ?? 400, changesDelay: 0, archiveFails: options.archiveFails ?? false, archived: [expiredSession, ...(options.quietSaved ? [longQuiet] : [])], delays: {}, lastWritten: {}, attacked: false, sanitized: [], intervals: [],
     shapes: { ProjectInfo: project, SessionInfo: liveSession, ConversationMessage: conversation[1], "Tool": toolBlock("Bash", "x", "y"), SessionStats: stats("/p/live.jsonl"), HookStat: { event: "Stop", runs: 1, failures: 0 }, SubagentInfo: subagent, GlobalSearchResult: searchHit(liveSession, "x", "y"), ToolResultPayload: toolResult, FileChange: fileChange, FileEditEntry: fileEdit, AnsweredQuestion: answeredQuestion, AnsweredOption: answeredQuestion.options[0] },
   };
   // DOMPurify parses what it's given, so this shows whether rendered text really went through it.
@@ -151,7 +155,11 @@ function installMockBackend(options) {
   };
   const replies = {
     get_projects: () => [project, movedProject],
-    get_archived_sessions: () => [expiredSession],
+    get_archived_sessions: () => window.__backend.archived,
+    unarchive_session: (args) => {
+      window.__backend.archived = window.__backend.archived.filter((session) => session.session_id !== args.sessionId);
+      return null;
+    },
     scan_projects: async () => {
       await new Promise((resolve) => setTimeout(resolve, window.__backend.scanDelay));
       return [liveSession, codexSession, ...(extraSessions[options.extra] ?? [])].map((session) => ({ ...session, last_written: window.__backend.lastWritten[session.jsonl_path] ?? session.last_written }));
@@ -1051,6 +1059,74 @@ await listReady();
 await sleep(300);
 check("auto-save copies a session once it's quiet, and leaves older and running ones", (await savedIds()) === "quiet", await savedIds());
 
+const poll = async () => {
+  await page.evaluate(() => window.__backend.intervals.forEach((callback) => callback()));
+  await sleep(700);
+};
+
+// A copy you remove stays removed, now and after a restart.
+await openApp({ extra: "saving", autoSaveSince: Date.now() - 2 * 3600000, quietSaved: true });
+await listReady();
+await openSession("Long quiet");
+await page.evaluate(() => (window.__backend.calls = []));
+await click(".save-btn", "Saved");
+await sleep(100);
+check("removing a copy doesn't ask while the original is there", (await count("dialog[open]")) === 0 && (await calls("unarchive_session")).length === 1);
+await poll();
+check("saving every new session leaves a removed copy removed", !(await savedIds()).includes("quiet"), await savedIds());
+check("a removed copy is remembered", (await page.evaluate(() => JSON.parse(localStorage.getItem("claude-sessions-prefs")).autoSaveSkips.join())) === "quiet");
+
+// Deleting the only copy left asks first.
+await openSession("Expired session");
+await page.evaluate(() => (window.__backend.calls = []));
+await click(".save-btn", "Saved");
+await sleep(100);
+check("deleting the last copy asks first", (await text("dialog[open] h2")) === "Delete the last copy?" && (await calls("unarchive_session")).length === 0, await text("dialog[open] h2"));
+await page.keyboard.press("Enter");
+await sleep(100);
+check("Keep it is the default, and keeps it", (await count("dialog[open]")) === 0 && (await calls("unarchive_session")).length === 0 && (await text(".save-btn")) === "Saved");
+check("a session with only a copy left says why it can't resume", (await count(".resume-btn")) === 0 && (await text(".resume-problem"))?.includes("only this copy is left"), await text(".resume-problem"));
+await click(".more-btn");
+await sleep(50);
+check("its menu doesn't offer the resume command", !(await text(".menu")).includes("resume"), await text(".menu"));
+await page.keyboard.press("Escape");
+await click(".save-btn", "Saved");
+await sleep(100);
+await click("dialog[open] .delete-copy");
+await sleep(200);
+check("Delete it deletes the copy and closes its tab", (await calls("unarchive_session")).length === 1 && !(await text(".tabs-bar")).includes("Expired") && !(await text(".board")).includes("Expired session"), await text(".tabs-bar"));
+
+// Home only offers what can be resumed.
+await openSession("In a gone folder");
+check("a session whose folder is gone says so", (await count(".resume-btn")) === 0 && (await text(".resume-problem"))?.includes("folder is gone"), await text(".resume-problem"));
+await click(".sidebar .views button", "All sessions");
+await sleep(100);
+check("Home skips sessions that can't be resumed", (await count(".library .card")) === 2 && !(await text(".library .pair")).includes("gone folder"), await text(".library .pair"));
+await click(".projects .row", "old");
+await sleep(100);
+check("a project with nothing to resume says why", (await count(".library .card")) === 0 && (await text(".library header")).includes("not resume them"), await text(".library header"));
+
+// The filter and the project page agree with the list about ChatGPT.
+await click(".tool-filter button", "ChatGPT");
+await sleep(100);
+check("the ChatGPT filter keeps its projects in the sidebar", (await count(".projects .row")) === 1 && (await text(".projects .row .name")) === "app", await text(".projects"));
+await click(".projects .row", "app");
+await sleep(100);
+const facts = await text(".facts");
+check("project totals cover every tool, whatever the filter", facts.includes("Claude Code sessions") && facts.includes("ChatGPT sessions"), facts);
+check("a session with no start date doesn't blank First session", /First session\S/.test(facts), facts);
+
+// Automatic saving that fails says so, in the list and in Settings.
+await openApp({ extra: "saving", autoSaveSince: Date.now() - 2 * 3600000, archiveFails: true });
+await listReady();
+await sleep(300);
+check("a failed automatic save shows in the list", (await text(".board .problem"))?.includes("disk full"), await text(".board .problem"));
+const attempts = (await calls("archive_session")).length;
+await poll();
+check("it isn't retried on every scan", (await calls("archive_session")).length === attempts);
+await click(".sidebar .footer button", "Settings");
+await sleep(100);
+check("a failed automatic save shows in Settings", (await text("dialog[open] .storage-error"))?.includes("disk full"), await text("dialog[open] .storage-error"));
 
 check("no uncaught page errors", pageErrors.length === 0, pageErrors.join("; "));
 await browser.close();

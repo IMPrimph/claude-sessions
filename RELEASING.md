@@ -41,7 +41,7 @@ sed -i '' "s/const VERSION = \"$OLD\"/const VERSION = \"$NEW\"/" website/src/sit
 grep -rn "$OLD" package.json src-tauri/Cargo.toml src-tauri/tauri.conf.json website/src/site.ts src/ src-tauri/src/
 ```
 
-> The in-app version badge (top-left of the project grid) reads the version
+> The version shown at the bottom of Settings is read
 > **dynamically** via `getVersion()` from `@tauri-apps/api/app` (backed by
 > `tauri.conf.json`) — so there is **no hardcoded version string in the frontend
 > to bump**. It was hardcoded once; that shipped the wrong number in a public
@@ -85,9 +85,6 @@ git tag -a vX.Y.Z -m "Catlog vX.Y.Z"
 git push origin main            # first: see Lessons
 git push origin vX.Y.Z          # triggers .github/workflows/release.yml
 ```
-
-Commit trailer (per this account's attribution rule):
-`Co-Authored-By: Claude Opus 4.8 <noreply@anthropic.com>`
 
 ## What the CI does (`release.yml`)
 

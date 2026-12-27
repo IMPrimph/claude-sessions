@@ -40,7 +40,7 @@
   // Groups that aren't folders (ChatGPT's, saved sessions whose folder is unknown) come after the
   // real projects, under their own label, so they don't read as folders you have.
   let visibleProjects = $derived.by(() => {
-    const shown = toolFilter === "all" ? projects : projects.filter((project) => project.tools.includes(toolFilter));
+    const shown = toolFilter === "all" ? projects : projects.filter((project) => sessionsByProject.has(project.project_path));
     return [...shown.filter((project) => isFolderPath(project.project_path)), ...shown.filter((project) => !isFolderPath(project.project_path))];
   });
   let firstGroupIndex = $derived(visibleProjects.findIndex((project) => !isFolderPath(project.project_path)));

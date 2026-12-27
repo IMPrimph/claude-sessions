@@ -48,6 +48,7 @@
     chatOnly = false,
     onResume,
     resumeError = "",
+    resumeProblem = "",
   }: {
     session: SessionInfo | null;
     messages: ConversationMessage[];
@@ -92,6 +93,8 @@
     // Carry the session on in a terminal, or in ChatGPT.
     onResume?: () => void;
     resumeError?: string;
+    // Why this session can't be resumed. Said in place of offering it.
+    resumeProblem?: string;
   } = $props();
 
   let stats = $state<SessionStats | null>(null);
@@ -523,7 +526,7 @@
         : [
             { label: "Folder", value: session.project_path },
             { label: "Session ID", value: session.session_id },
-            { label: "Resume command", value: resumeCommand },
+            ...(resumeProblem ? [] : [{ label: "Resume command", value: resumeCommand }]),
             { label: "Transcript file", value: session.jsonl_path },
           ]
   );
@@ -945,7 +948,7 @@
             <i class="lamp" aria-hidden="true"></i>New activity
           </button>
         {/if}
-        <button class="btn main-action header-action-btn resume-btn" onclick={() => onResume?.()} title={session.chatgpt_url ? "Open this thread in ChatGPT" : resumeCommand}>{resumeLabel(session)}</button>
+        {#if !resumeProblem}<button class="btn main-action header-action-btn resume-btn" onclick={() => onResume?.()} title={session.chatgpt_url ? "Open this thread in ChatGPT" : resumeCommand}>{resumeLabel(session)}</button>{/if}
         {#if canSave}
           <button
             class="btn header-action-btn save-btn"
@@ -968,7 +971,7 @@
           </button>
           {#if menuOpen}
             <div class="menu">
-              {#if !session.chatgpt_url}<button onclick={() => copyToClipboard(resumeCommand)}>Copy the resume command</button>{/if}
+              {#if !session.chatgpt_url && !resumeProblem}<button onclick={() => copyToClipboard(resumeCommand)}>Copy the resume command</button>{/if}
               <button onclick={() => { copiedDetail = ""; showDetails = true; }}>Folder, ID and details</button>
               <button class="activity-toggle" onclick={() => (showAllActivity = !showAllActivity)}>{showAllActivity ? "Fold every step" : "Open every step"}</button>
               <button class="reload-btn" onclick={() => onRefresh?.()} disabled={refreshing}>Reload this session</button>
@@ -980,8 +983,9 @@
       {#if !chatOnly}
       <div class="session-info">
         <strong class="tool-line"><ToolIcon tool={toolOf(session)} size={14} />{formatToolFullName(toolOf(session))}</strong>
+        {#if resumeProblem}<span class="resume-problem">{resumeProblem}</span>{/if}
         <span title={session.project_path}>{session.project_name || session.project_path}</span>
-        {#if sessionDates}<span>{sessionDates}</span>{/if}
+        {#if sessionDates}<span class:yields={resumeProblem} title={sessionDates}>{sessionDates}</span>{/if}
         {#if session.forked_from_session_id}
           {#if forkParent && onOpenParent}
             <button class="fork-line" onclick={onOpenParent} title="Open the session this was forked from">

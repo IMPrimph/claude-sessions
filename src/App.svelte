@@ -20,9 +20,9 @@
   import SettingsPanel from "./lib/SettingsPanel.svelte";
   import WelcomeModal from "./lib/WelcomeModal.svelte";
   import { bookmarks, removeBookmark } from "./lib/bookmarks.svelte";
-  import { clothClass, isRunning, projectLabels, sessionTitle, timeMs, TOOL_ORDER, toolOf } from "./lib/format";
-  import { dialogIsOpen } from "./lib/dialog";
-  import { preferences, dismissWelcome, setPanels } from "./lib/preferences.svelte";
+  import { clothClass, isFolderPath, isRunning, projectLabels, sessionTitle, timeMs, TOOL_ORDER, toolOf } from "./lib/format";
+  import { closeDialog, dialogIsOpen, modal } from "./lib/dialog";
+  import { preferences, dismissWelcome, setPanels, skipAutoSave } from "./lib/preferences.svelte";
 
   const REFRESH_INTERVAL_MS = 20000;
   const SEARCH_DEBOUNCE_MS = 300;
@@ -64,10 +64,11 @@
 
   let archivedSessionIds = $derived(new Set(archivedSessions.map((session) => session.session_id)));
 
+  let liveSessionIds = $derived(new Set(liveSessions.map((session) => session.session_id)));
+
   // Saved sessions whose live transcript has expired still belong in every list.
   let allSessions = $derived.by(() => {
-    const liveIds = new Set(liveSessions.map((session) => session.session_id));
-    const expired = archivedSessions.filter((session) => !liveIds.has(session.session_id));
+    const expired = archivedSessions.filter((session) => !liveSessionIds.has(session.session_id));
     const merged = expired.length === 0 ? liveSessions : [...liveSessions, ...expired];
     return [...merged].sort((first, second) => timeMs(second.modified) - timeMs(first.modified));
   });
@@ -243,23 +244,39 @@
     };
   }
 
+  // The saved session you've asked to remove, when its copy here is the only one left.
+  let deletingLastCopy = $state<SessionInfo | null>(null);
+
+  async function removeSavedCopy(session: SessionInfo) {
+    try {
+      await invoke("unarchive_session", { sessionId: session.session_id });
+      skipAutoSave(session.session_id);
+      await loadArchivedSessions();
+    } catch (unsaveError) {
+      console.error("Failed to remove saved session:", unsaveError);
+      saveError = String(unsaveError);
+    }
+  }
+
+  async function deleteLastCopy(session: SessionInfo) {
+    await removeSavedCopy(session);
+    // Nothing is left to read or save again, so its tab goes too.
+    if (!archivedSessionIds.has(session.session_id)) closeTab(session);
+  }
+
   async function toggleSaveSelectedSession() {
     const session = selectedSession;
     if (!session) return;
     saveError = "";
     if (archivedSessionIds.has(session.session_id)) {
       if (bookmarks.some((entry) => entry.session_id === session.session_id)) return;
-      try {
-        await invoke("unarchive_session", { sessionId: session.session_id });
-        await loadArchivedSessions();
-      } catch (unsaveError) {
-        console.error("Failed to remove saved session:", unsaveError);
-        saveError = String(unsaveError);
-      }
+      if (liveSessionIds.has(session.session_id)) await removeSavedCopy(session);
+      else deletingLastCopy = session;
       return;
     }
     try {
       await invoke("archive_session", archiveArguments(session));
+      forgetFailedCopy(session);
       await loadArchivedSessions();
     } catch (archiveError) {
       await handleSessionArchived(String(archiveError));
@@ -279,6 +296,30 @@
   const copyAttempts = new Map<string, string | null>();
   let savingQuietSessions = false;
 
+  // Copies that failed on their own, by session id. They're tried again after a while, because
+  // the cause, such as a full disk, is usually outside the session.
+  const RETRY_FAILED_COPY_MS = 5 * 60 * 1000;
+  let failedCopies = $state.raw(new Map<string, { reason: string; triedAt: number }>());
+  let copyProblem = $derived.by(() => {
+    const failures = [...failedCopies.values()];
+    if (failures.length === 0) return "";
+    const amount = failures.length === 1 ? "a session" : `${failures.length} sessions`;
+    return `Couldn't save ${amount} automatically. Catlog will try again in a few minutes. (${failures[failures.length - 1].reason})`;
+  });
+
+  function forgetFailedCopy(session: SessionInfo) {
+    failedCopies = new Map([...failedCopies].filter(([sessionId]) => sessionId !== session.session_id));
+  }
+
+  // Whether a session's copy is kept up without being asked: it has one, or "Save every new
+  // session" covers it and you haven't removed its copy yourself.
+  function isKeptSaved(session: SessionInfo): boolean {
+    if (session.chatgpt_url) return false;
+    if (archivedSessionIds.has(session.session_id)) return true;
+    const autoSaveSince = preferences.autoSaveSince;
+    return autoSaveSince !== null && timeMs(session.modified) > autoSaveSince && !preferences.autoSaveSkips.includes(session.session_id);
+  }
+
   // Runs after each scan. A saved session you carried on with gets a fresh copy, and with
   // "Save every new session" on, so does anything worked on since that was switched on. Only
   // once it goes quiet: copying a running session every few seconds would be wasted work.
@@ -287,19 +328,26 @@
     savingQuietSessions = true;
     try {
       const copies = new Map(archivedSessions.map((session) => [session.session_id, session]));
-      const autoSaveSince = preferences.autoSaveSince;
-      const due = liveSessions.filter((session) => {
-        if (session.chatgpt_url || isRunning(session, Date.now())) return false;
+      const keptSaved = liveSessions.filter(isKeptSaved);
+      const keptIds = new Set(keptSaved.map((session) => session.session_id));
+      failedCopies = new Map([...failedCopies].filter(([sessionId]) => keptIds.has(sessionId)));
+      const due = keptSaved.filter((session) => {
+        if (isRunning(session, Date.now())) return false;
+        const failure = failedCopies.get(session.session_id);
+        if (failure) return Date.now() - failure.triedAt >= RETRY_FAILED_COPY_MS;
         if (copyAttempts.get(session.jsonl_path) === session.last_written && copyAttempts.has(session.jsonl_path)) return false;
         const copy = copies.get(session.session_id);
-        if (copy) return timeMs(copy.modified) < timeMs(session.modified);
-        return autoSaveSince !== null && timeMs(session.modified) > autoSaveSince;
+        return !copy || timeMs(copy.modified) < timeMs(session.modified);
       });
       for (const session of due) {
         copyAttempts.set(session.jsonl_path, session.last_written);
-        await invoke("archive_session", archiveArguments(session)).catch((archiveError) => {
+        try {
+          await invoke("archive_session", archiveArguments(session));
+          forgetFailedCopy(session);
+        } catch (archiveError) {
           console.error("Couldn't copy a session:", archiveError);
-        });
+          failedCopies = new Map(failedCopies).set(session.session_id, { reason: String(archiveError), triedAt: Date.now() });
+        }
       }
       if (due.length > 0) await loadArchivedSessions();
     } finally {
@@ -308,6 +356,16 @@
   }
 
   let resumeError = $state("");
+  let goneFolders = $derived(new Set(liveProjects.filter((project) => !project.folder_exists).map((project) => project.project_path)));
+
+  // Why a session can't be carried on, or nothing when it can. Until everything has been read,
+  // a saved session may still turn out to have its original.
+  function resumeProblem(session: SessionInfo): string {
+    if (session.chatgpt_url || initialLoading || loadError) return "";
+    if (!liveSessionIds.has(session.session_id)) return "Can't resume: only this copy is left";
+    if (!isFolderPath(session.project_path)) return "Can't resume: its folder wasn't recorded";
+    return goneFolders.has(session.project_path) ? "Can't resume: its folder is gone" : "";
+  }
 
   // Carries a session on where it ran. A thread stored in ChatGPT carries on there.
   async function resumeSession(session: SessionInfo) {
@@ -724,7 +782,23 @@
     onArchiveMoved={handleArchiveMoved}
     onCheckUpdates={() => checkForUpdates(true)}
     {updateNote}
+    {copyProblem}
   />
+{/if}
+
+{#if deletingLastCopy}
+  {@const session = deletingLastCopy}
+  <dialog class="app-dialog" style="--dialog-width: 460px" aria-labelledby="last-copy-title" use:modal={() => (deletingLastCopy = null)}>
+    <div class="dialog-body last-copy">
+      <h2 id="last-copy-title" class="big">Delete the last copy?</h2>
+      <p>The original of “{sessionTitle(session, 80)}” is gone, so this saved copy is the only one. Deleting it can't be undone.</p>
+      <div class="last-copy-actions">
+        <!-- svelte-ignore a11y_autofocus -->
+        <button class="btn main-action" onclick={closeDialog} autofocus>Keep it</button>
+        <button class="btn delete-copy" onclick={(event) => { closeDialog(event); deleteLastCopy(session); }}>Delete it</button>
+      </div>
+    </div>
+  </dialog>
 {/if}
 
 {#if !initialLoading && !preferences.hasSeenWelcome}
@@ -804,7 +878,7 @@
     savedMode={scope.kind === "saved"}
     {bookmarks}
     {toolFilter}
-    problems={readProblems}
+    problems={copyProblem ? [...readProblems, copyProblem] : readProblems}
     notice={fetchNotice}
     onToolFilter={(tool) => (toolFilter = tool)}
     onRevealSearch={() => {
@@ -829,6 +903,7 @@
       savedSessionIds={archivedSessionIds}
       {bookmarks}
       {resumeError}
+      {resumeProblem}
       onOpen={(session) => selectSession(session)}
       onResume={resumeSession}
       onOpenBookmark={openBookmark}
@@ -862,6 +937,7 @@
       chatOnly={preferences.railHidden && listHidden}
       onResume={() => selectedSession && resumeSession(selectedSession)}
       {resumeError}
+      resumeProblem={selectedSession ? resumeProblem(selectedSession) : ""}
     />
     {/if}
     </svelte:boundary>
@@ -924,6 +1000,19 @@
 
   /* It takes focus so the keys scroll it. A ring round the whole dialog would say nothing. */
   :global(.dialog-body:focus-visible) { outline: none; }
+
+  .last-copy {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    padding: 24px 26px;
+    overflow-wrap: anywhere;
+  }
+
+  .last-copy h2 { font-size: 24px; }
+  .last-copy p { font-size: 14px; color: var(--text-secondary); }
+  .last-copy-actions { display: flex; flex-wrap: wrap; gap: 8px; padding-top: 6px; }
+  .delete-copy { color: var(--danger); }
 
   @media (prefers-reduced-motion: reduce) {
     :global(*), :global(*::before), :global(*::after) {

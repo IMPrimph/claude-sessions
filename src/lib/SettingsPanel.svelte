@@ -21,6 +21,7 @@
     onArchiveMoved,
     onCheckUpdates,
     updateNote = "",
+    copyProblem = "",
   }: {
     onClose: () => void;
     // Saved sessions' paths changed, so anything holding them needs a reload.
@@ -28,6 +29,8 @@
     onCheckUpdates?: () => void;
     // How the last update check went.
     updateNote?: string;
+    // Why sessions aren't being saved automatically.
+    copyProblem?: string;
   } = $props();
 
   let appVersion = $state("");
@@ -57,7 +60,7 @@
   }
 
   const dateFormats: { value: DateFormat; label: string; description: string }[] = [
-    { value: "relative", label: "Relative", description: "“2 hours ago”, “Yesterday”" },
+    { value: "relative", label: "Relative", description: "“Yesterday”, “3 days ago”" },
     { value: "absolute", label: "Absolute", description: "A date, such as “Oct 7”" },
   ];
 
@@ -159,7 +162,7 @@
     <div class="setting-row">
       <div class="setting-info">
         <div class="setting-name" id="date-format-label">Dates in the list</div>
-        <div class="setting-help">“2 hours ago”, or the date itself</div>
+        <div class="setting-help">“3 days ago”, or the date itself</div>
       </div>
       <div class="segmented" role="radiogroup" aria-labelledby="date-format-label">
         {#each dateFormats as option (option.value)}
@@ -192,6 +195,7 @@
       <div class="setting-info">
         <div class="setting-name" id="settings-auto-save">Save every new session</div>
         <div class="setting-help">Copies each one once it goes quiet, so you never have to remember</div>
+        {#if copyProblem}<div class="storage-error" role="alert">{copyProblem}</div>{/if}
       </div>
       <button class="switch" role="switch" aria-checked={preferences.autoSaveSince !== null} aria-labelledby="settings-auto-save" onclick={() => setAutoSave(preferences.autoSaveSince === null)}><i></i></button>
     </div>

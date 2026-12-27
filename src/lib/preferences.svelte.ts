@@ -19,6 +19,8 @@ interface Preferences {
   terminalApp: TerminalApp;
   // Set while every new session is saved: when that was turned on, so older ones are left alone.
   autoSaveSince: number | null;
+  // Sessions whose saved copy you removed, so saving every new session doesn't bring them back.
+  autoSaveSkips: string[];
 }
 
 const STORAGE_KEY = "claude-sessions-prefs";
@@ -30,6 +32,7 @@ const defaults: Preferences = {
   hasSeenWelcome: false,
   terminalApp: "Terminal",
   autoSaveSince: null,
+  autoSaveSkips: [],
 };
 
 function load(): Preferences {
@@ -79,6 +82,12 @@ export function setTerminalApp(value: TerminalApp) {
 
 export function setAutoSave(enabled: boolean) {
   preferences.autoSaveSince = enabled ? Date.now() : null;
+  persistPreferences();
+}
+
+export function skipAutoSave(sessionId: string) {
+  if (preferences.autoSaveSkips.includes(sessionId)) return;
+  preferences.autoSaveSkips = [...preferences.autoSaveSkips, sessionId];
   persistPreferences();
 }
 

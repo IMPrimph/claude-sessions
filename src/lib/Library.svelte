@@ -16,6 +16,7 @@
     savedSessionIds,
     bookmarks,
     resumeError = "",
+    resumeProblem,
     onOpen,
     onResume,
     onOpenBookmark,
@@ -30,6 +31,8 @@
     bookmarks: Bookmark[];
     // Why the last Resume didn't open.
     resumeError?: string;
+    // Why a session can't be resumed, or nothing when it can.
+    resumeProblem: (session: SessionInfo) => string;
     onOpen: (session: SessionInfo) => void;
     onResume: (session: SessionInfo) => void;
     onOpenBookmark: (bookmark: Bookmark) => void;
@@ -60,9 +63,10 @@
   });
 
   // A running session is already open somewhere, so these are ones you left. A session with a single
-  // prompt is often a script's, so ones you went back and forth in come first.
+  // prompt is often a script's, so ones you went back and forth in come first. One that can't be
+  // resumed isn't something to pick up again.
   let leftOff = $derived.by(() => {
-    const idle = sessions.filter((session) => !isRunning(session, now));
+    const idle = sessions.filter((session) => !isRunning(session, now) && !resumeProblem(session));
     return [...idle.filter((session) => session.conversation_count > 1), ...idle.filter((session) => session.conversation_count <= 1)].slice(0, 2);
   });
 
@@ -78,16 +82,21 @@
   });
 
   let projectFacts = $derived.by((): [string, string][] => {
-    if (scope.kind !== "project" || sessions.length === 0) return [];
+    if (scope.kind !== "project") return [];
+    // The whole project, whichever tool the list is narrowed to.
+    const path = scope.path;
+    const projectSessions = allSessions.filter((session) => session.project_path === path);
+    if (projectSessions.length === 0) return [];
     const perTool = new Map<string, number>();
-    for (const session of sessions) perTool.set(toolOf(session), (perTool.get(toolOf(session)) ?? 0) + 1);
-    const oldest = sessions.reduce((earliest, session) => (timeMs(session.created) < timeMs(earliest.created) ? session : earliest));
+    for (const session of projectSessions) perTool.set(toolOf(session), (perTool.get(toolOf(session)) ?? 0) + 1);
+    const dated = projectSessions.filter((session) => timeMs(session.created) > 0);
+    const oldest = dated.length > 0 ? dated.reduce((earliest, session) => (timeMs(session.created) < timeMs(earliest.created) ? session : earliest)) : null;
     return [
       ...[...perTool].map(([tool, amount]): [string, string] => [`${formatToolFullName(tool)} sessions`, amount.toLocaleString()]),
-      ["Prompts you wrote", sessions.reduce((total, session) => total + session.conversation_count, 0).toLocaleString()],
-      ["Saved", sessions.filter((session) => savedSessionIds.has(session.session_id)).length.toLocaleString()],
-      ["First session", formatRowTime(oldest.created, now, preferences.dateFormat)],
-      ["Last active", formatRowTime(sessions[0].modified, now, preferences.dateFormat)],
+      ["Prompts you wrote", projectSessions.reduce((total, session) => total + session.conversation_count, 0).toLocaleString()],
+      ["Saved", projectSessions.filter((session) => savedSessionIds.has(session.session_id)).length.toLocaleString()],
+      ...(oldest ? [["First session", formatRowTime(oldest.created, now, preferences.dateFormat)] as [string, string]] : []),
+      ["Last active", formatRowTime(projectSessions[0].modified, now, preferences.dateFormat)],
     ];
   });
 
@@ -180,6 +189,7 @@
       {#if scope.kind === "project"}
         <h1 class="big">{labels.get(scope.path) ?? "Project"}</h1>
         {#if isFolderPath(scope.path)}<p class="path">{scope.path}</p>{/if}
+        {#if sessions.length > 0 && sessions.every((session) => resumeProblem(session))}<p>You can read these sessions, but not resume them: their folder or their originals are gone.</p>{/if}
       {:else}
         <h1 class="big">Pick up where you left off</h1>
         <p>{status}</p>

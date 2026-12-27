@@ -1,6 +1,6 @@
 // The domain lives in astro.config.mjs (`site`). Everything else here and in the pages derives from it.
 export const SITE = import.meta.env.SITE
-export const VERSION = "1.5.0"
+export const VERSION = "1.5.1"
 export const REPO = "IMPrimph/claude-sessions"
 export const GITHUB_URL = `https://github.com/${REPO}`
 export const DOWNLOAD_MAC = `${GITHUB_URL}/releases/download/v${VERSION}/Catlog_${VERSION}_universal.dmg`
